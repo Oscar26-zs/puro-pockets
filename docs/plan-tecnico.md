@@ -1,7 +1,7 @@
 # Plan técnico de Puro Pockets
 
-**Versión:** 0.13
-**Fecha:** 2026-11-12
+**Versión:** 0.14
+**Fecha:** 2026-12-09
 **Capa:** 2 en la gobernanza de `.specify/memory/constitution.md`. Decide la técnica; si contradice a
 la constitución, gana la constitución y se corrige este documento.
 
@@ -34,6 +34,9 @@ esquema o la arquitectura.
 | Pruebas y estilo | pytest y ruff; CI en GitHub Actions | [DECIDIDO] (Hito 1) |
 | Dashboard | React 19 + Vite + TypeScript + Tailwind 4 + convenciones de shadcn/ui + Recharts, en `web/` (ver "Dashboard") | [DECIDIDO] (Hito 10) |
 | API del dashboard | **FastAPI** (`fastapi>=0.162.5`, sobre el Starlette que trae `mcp`), servida con uvicorn; solo `GET` salvo inicio y cierre de sesión | [DECIDIDO] por el propietario (Hito 10) |
+| Recepción de avisos bancarios | Filtro de Gmail → Cloudflare Email Routing → Email Worker → POST firmado (HMAC) al servicio `notices` (ver "Avisos bancarios"). No usa la API de Gmail ni guarda credenciales del correo. | [PROPUESTO] (Hito 12) |
+| Verificación DKIM y lectura de correos | `dkimpy` sobre el correo crudo y la biblioteca estándar `email` para el MIME | [PROPUESTO] (Hito 12) |
+| Tipo de cambio de avisos en USD | Servicio web del BCCR (indicador de venta), solo para avisos automáticos (RN-67) | [PROPUESTO] (Hito 12) |
 | Ejecución | Homelab del propietario | [DECIDIDO] |
 
 ### Convención de idioma [DECIDIDO] (Hito 1)
@@ -530,6 +533,86 @@ reglas).
   vitest, compilación); en el equipo de desarrollo, la integración contra Postgres (rol de solo
   lectura) y Playwright + axe (320 a 1920 px, 44 px, claro y oscuro) [PROPUESTO].
 
+### Avisos bancarios [PROPUESTO] (Hito 12)
+
+Reglas de negocio: sección 18 de la constitución (RN-60 a RN-74). Todo lo de esta sección es
+[PROPUESTO] hasta que el propietario apruebe la enmienda 2.0.0; el detalle irá en `specs/012-*/`.
+
+- **Recorrido:**
+
+```text
+Banco → Gmail del propietario ──(filtro por remitente)──► avisos@puropockets.space
+      → Cloudflare Email Routing → Email Worker ──POST firmado──► servicio `notices` → Postgres
+```
+
+  - **Gmail:** un filtro por remitente (`notificaciones@baccredomatic.cr`, `bncontacto@bncr.fi.cr`)
+    con reenvío a esa dirección. El filtro se crea **en cada cuenta de Gmail** donde llega un banco
+    (hoy BAC y BN llegan a cuentas distintas). El reenvío por filtro conserva el mensaje original: la
+    firma DKIM del banco sigue siendo válida (comprobado el 2026-12-09 con un aviso de BAC; el de BN
+    se comprueba al empezar el hito). El botón "Reenviar" manual crea un mensaje nuevo y rompe la
+    firma: no sirve.
+  - **Cloudflare Email Routing:** dirección `avisos@` en `puropockets.space`, con una regla hacia un
+    Email Worker. No guarda correos.
+  - **Email Worker:** lee el correo crudo, rechaza el que pese más de 1 MB y lo manda por `POST` con
+    `X-PP-Timestamp` y `X-PP-Signature` (HMAC-SHA256 de la marca de tiempo más el cuerpo, con un
+    secreto que solo conocen el Worker y el servicio) y las credenciales de un service token de
+    Cloudflare Access. Si el servicio no responde 2xx, reenvía el correo a una bandeja de respaldo
+    verificada: ningún aviso se pierde en silencio.
+  - **Servicio `notices`:** servicio nuevo de Compose (perfil `notices`), publicado como
+    `avisos.puropockets.space` por el túnel y detrás de Cloudflare Access (política de service
+    token). Es aparte del MCP y del dashboard (el MCP no sirve rutas de avisos). Escribe, así que usa
+    su propio rol de base de datos con los permisos mínimos para registrar avisos y movimientos y sin
+    acceso a `oauth_*`.
+- **Verificación (RN-61)**, en este orden; cualquier fallo corta:
+  1. HMAC y marca de tiempo (±5 minutos); si no, 401 y no se procesa nada.
+  2. Tamaño y MIME con la biblioteca estándar. Nunca se abren enlaces ni se cargan imágenes (el aviso
+     de BN trae un píxel de rastreo).
+  3. `From:` en la lista permitida de un banco.
+  4. DKIM: se verifican todas las firmas con `dkimpy` sobre el correo crudo y se exige una cuyo `d=`
+     sea el dominio del remitente (`baccredomatic.cr` o `bncr.fi.cr`) y que firme `From`. Una firma
+     de un tercero no basta: el aviso de BAC también está firmado por `amazonses.com`, que obtiene
+     cualquier cliente de SES. Si el DNS no responde, no se registra.
+  5. Antigüedad (RN-72): `Date` del encabezado frente a la recepción.
+  Un correo que falla de 1 a 4 no se guarda (RN-69); solo se cuenta en los registros.
+- **Lectura del aviso:** funciones puras en `domain/bank_notices/` (`bac.py`, `bn.py`), sin base de
+  datos ni red: reciben el texto y devuelven un aviso estructurado o ninguno. Se lee la parte
+  `text/plain` si existe (la de BN) y, si no, el texto visible del HTML. Una plantilla por tipo:
+  - **BAC, compra:** etiquetas Comercio, Fecha (`Dic 3, 2026, 21:49`, 24 h), tarjeta (`MASTER` o
+    `VISA` con `****2620`), Autorización, Referencia, Tipo de Transacción y Monto (`CRC 1,200.00`:
+    coma de miles, punto decimal).
+  - **BAC, SINPE:** las frases "debitando su cuenta IBAN …" o "se acreditó en la cuenta IBAN …", número
+    de referencia (texto de longitud variable), monto (`57,000.00 Colones`), fecha
+    `DD/MM/AAAA hh:mm:ss a.m.|p.m.` y concepto (solo en la acreditada).
+  - **BN, compra:** bloque de datos con comercio, fecha (`Dic 3, 2026 - 6:47 p.m.`),
+    `VISA************2441`, `NRO. AUT:`, `REF:` (puede ir vacía) y `TOTAL:` (`CRC 1172,60`: coma
+    decimal), con cada valor en la línea siguiente a su etiqueta. La frase del primer párrafo trae
+    espacios faltantes y no se usa.
+  - Montos a enteros con `Decimal`, sin `float`; meses abreviados en español; zona
+    `America/Costa_Rica`; espacios del comercio normalizados. Un aviso que no calza exactamente con
+    una plantilla es "formato no reconocido".
+- **Registro:** el servicio llama a los mismos casos de uso que las tools (`add_expense` y
+  `register_extra_income`), con las mismas validaciones, disparadores y regla única de mes cerrado.
+  El `operation_id` se deriva de la llave única (RN-62), así que un reintento no duplica. El aviso y
+  su movimiento se guardan en una sola transacción. La llave única y el identificador de mensaje
+  tienen índice único; dos avisos iguales a la vez se resuelven en la base.
+- **Tipo de cambio en USD (RN-67):** cliente del servicio web del BCCR (indicador de venta; su
+  código y sus credenciales se verifican al empezar el hito). El valor se guarda como el
+  `exchange_rate` del movimiento. Sin respuesta, el aviso va a "requiere atención".
+- **Referencia pública:** `N-<n>` para avisos. Los movimientos creados conservan su `G-n` o `I-n`.
+- **Interruptor:** `BANK_NOTICES_ENABLED` (por defecto `false`). Apagado, el servicio responde 503 y
+  el Worker reenvía el correo a la bandeja de respaldo.
+- **Registros (logs):** sin montos, comercios, conceptos, direcciones ni IBAN: solo `N-n`, banco, tipo,
+  estado y motivo, y el conteo de correos no auténticos.
+- **Pruebas:** avisos **sintéticos** con el formato de cada banco, firmados en la prueba con una llave
+  generada y DNS simulado (no se suben correos reales). Casos: el mismo correo dos veces; otro
+  identificador de mensaje con la misma llave; remitente falso; firma de un tercero sin la del banco;
+  cuerpo alterado; correo viejo; mes cerrado; fuente desconocida; bolsa archivada; posible duplicado;
+  anular y reenviar; USD sin tipo de cambio; dos avisos iguales simultáneos; y el invariante 11.4.
+- **Límites conocidos:** las transferencias de BN llegan solo por SMS y quedan manuales; la firma de
+  BN no caduca (por eso RN-62 y RN-72); el reenvío de Gmail debe dejar el cuerpo intacto.
+- **Downgrade protegido:** `0009_bank_notices` aborta si hay avisos, fuentes o reglas, salvo con
+  `ALLOW_DESTRUCTIVE_DOWNGRADE=true`.
+
 ---
 
 ## 12. Integración con Claude (MCP)
@@ -568,15 +651,22 @@ reglas).
 | `preview_month_close` | Datos del cierre de un mes (déficits, sobrantes, saldos y metas, extras y fijos pendientes, destino sugerido) y, con la propuesta de Claude, el resultado y la ficha; no guarda nada. | [DECIDIDO] (Hito 9) |
 | `close_month` | Ejecutar el cierre (atómico): transferencias `cierre_de_mes`, ajustes, metas y marca de cerrado; vista previa sin `confirm`; con `confirm=true` exige la ficha. | [DECIDIDO] (Hito 9) |
 | `set_surplus_destination` | Fijar o quitar el destino de sobrante sugerido de una bolsa de consumo (6.5). | [DECIDIDO] (Hito 9) |
+| `manage_bank_sources` | Asignar una cuenta IBAN o una tarjeta (solo sus últimos 4 dígitos) a una bolsa, listar y desactivar (RN-65). | [PROPUESTO] (Hito 12) |
+| `manage_merchant_rules` | Crear, listar y desactivar reglas por comercio: texto del comercio → categoría y, opcionalmente, bolsa (RN-65). | [PROPUESTO] (Hito 12) |
+| `manage_salary_rule` | Definir, consultar y quitar la regla de salario: cuenta, rango de monto y días del mes (RN-66). | [PROPUESTO] (Hito 12) |
+| `list_bank_notices` | Listar avisos con su referencia `N-n`; por defecto los que requieren atención y los posibles salarios (RN-69, RN-74). | [PROPUESTO] (Hito 12) |
+| `resolve_bank_notice` | Resolver un aviso: registrar como gasto, extra o salario, o descartar. Vista previa sin `confirm`; con `confirm=true` exige `operation_id` y la ficha. El salario usa la misma vista previa que `preview_income` (RN-66). | [PROPUESTO] (Hito 12) |
+
+`get_summary` agrega `pending_notices` (avisos que requieren atención y posibles salarios) en el Hito 12, igual que `pending_closure` (RN-74).
 
 **Tools eliminadas en v0.2:** `contribute_to_goal`, `withdraw_from_goal`, `spend_from_goal`, `update_transaction`, `delete_transaction`. Las metas ya no reciben ni entregan dinero por separado (sección 7), y las correcciones se hacen por anulación (RN-53).
 
 ### 12.2 Reglas para las tools
 1. Las tools devuelven datos exactos y validan reglas. No dan consejos.
-2. Las tools que modifican dinero deben ser **idempotentes** o aceptar una clave de operación, para que una llamada repetida por Claude no duplique un movimiento. **[DECIDIDO] (Hito 5):** `operation_id` obligatorio en `add_income` (al confirmar), `add_expense` y `void_transaction`; misma clave y mismo contenido devuelven la respuesta original, otro contenido es error. **(Hito 6):** también en `register_extra_income`, `confirm_allocation` (al confirmar) y `manage_recurring` (crear, actualizar, desactivar). **(Hito 7):** también en `create_bolsa` y `archive_bolsa` (al confirmar), `create_goal` y `update_goal`. **(Hito 8):** también en `transfer_between_bolsas` (al confirmar). **(Hito 9):** también en `close_month` (al confirmar) y `set_surplus_destination`.
+2. Las tools que modifican dinero deben ser **idempotentes** o aceptar una clave de operación, para que una llamada repetida por Claude no duplique un movimiento. **[DECIDIDO] (Hito 5):** `operation_id` obligatorio en `add_income` (al confirmar), `add_expense` y `void_transaction`; misma clave y mismo contenido devuelven la respuesta original, otro contenido es error. **(Hito 6):** también en `register_extra_income`, `confirm_allocation` (al confirmar) y `manage_recurring` (crear, actualizar, desactivar). **(Hito 7):** también en `create_bolsa` y `archive_bolsa` (al confirmar), `create_goal` y `update_goal`. **(Hito 8):** también en `transfer_between_bolsas` (al confirmar). **(Hito 9):** también en `close_month` (al confirmar) y `set_surplus_destination`. **(Hito 12) [PROPUESTO]:** también en `manage_bank_sources`, `manage_merchant_rules` y `manage_salary_rule` (al escribir) y `resolve_bank_notice` (al confirmar); el servicio de avisos deriva su `operation_id` de la llave única de cada aviso.
 3. Las tools destructivas o de reparto piden confirmación del usuario antes de ejecutarse.
 4. Las respuestas de error deben ser claras para que Claude pueda explicarlas.
-5. Toda tool que reciba un monto en dólares exige el tipo de cambio (RN-57). Si falta, devuelve error en lugar de asumirlo. Esto incluye el pago de un gasto fijo en USD (decisión #12d): nunca se reutiliza el último tipo de cambio.
+5. Toda tool que reciba un monto en dólares exige el tipo de cambio (RN-57). Si falta, devuelve error en lugar de asumirlo. Esto incluye el pago de un gasto fijo en USD (decisión #12d): nunca se reutiliza el último tipo de cambio. **Excepción [PROPUESTO] (Hito 12):** el servicio de avisos usa el tipo de cambio de venta del BCCR de la fecha del comprobante (RN-67, decisión #14); si no lo obtiene, no registra el movimiento.
 
 ---
 
@@ -598,7 +688,7 @@ reglas).
 - Tabla de últimos movimientos con filtros (los anulados se distinguen visualmente).
 - Lista de gastos fijos: pagados y pendientes.
 - Tarjeta por meta: barra de progreso basada en el saldo de su bolsa, "faltan ₡X" y fecha estimada.
-- Alertas: bolsa por encima de 80 % y 100 %, bolsa en negativo (rojo), cierre de mes pendiente, ingreso pendiente de repartir.
+- Alertas: bolsa por encima de 80 % y 100 %, bolsa en negativo (rojo), cierre de mes pendiente, ingreso pendiente de repartir, avisos bancarios que requieren atención o posibles salarios (RN-74, Hito 12).
 - Totales en colones, con equivalente en dólares opcional.
 
 Implementación: ver "Dashboard (Hito 10)" y `docs/dashboard.md`.
@@ -633,7 +723,7 @@ Evolución             = 6 meses que terminan en M: ingresos, gastado y ahorrado
 
 ## 15. Requerimientos no funcionales
 
-- **Privacidad:** Los datos se almacenan en el servidor del propietario. Al usar Claude mediante MCP, la información consultada y registrada transita por Cloudflare y Anthropic, y el propietario acepta ese tránsito. Las tools devuelven solo la información necesaria para cada consulta (minimización).
+- **Privacidad:** Los datos se almacenan en el servidor del propietario. Al usar Claude mediante MCP, la información consultada y registrada transita por Cloudflare y Anthropic, y el propietario acepta ese tránsito. Los avisos bancarios transitan además por el Gmail del propietario y por Cloudflare Email Routing (que no guarda correos); el servidor no guarda el correo completo (RN-73). Las tools devuelven solo la información necesaria para cada consulta (minimización).
 - **Autenticación:** el endpoint del MCP y el dashboard requieren token o login, aunque sea uso personal.
 - **Respaldo:** copia automática y periódica de la base de datos.
 - **Simplicidad de uso:** registrar un gasto debe tomar una sola frase a Claude.
@@ -653,6 +743,7 @@ Claude (chat) ──► Cloudflare ──► Servidor MCP ──► PostgreSQL �
 - **Base de datos:** PostgreSQL en un contenedor Docker, con volumen persistente.
 - **MCP:** en Python, remoto por HTTPS mediante un túnel de Cloudflare (decisiones 9 y 10), con servidor de autorización OAuth propio (Hito 3).
 - **Dashboard:** React + Vite + TypeScript + Tailwind + Recharts, servido junto con su API (FastAPI) por el servicio `dashboard`; nunca por el túnel (Hito 10).
+- **Avisos bancarios (Hito 12) [PROPUESTO]:** Gmail → Cloudflare Email Routing → Email Worker → servicio `notices` (`avisos.puropockets.space`, detrás de Cloudflare Access) → PostgreSQL. Servicio aparte del MCP y del dashboard.
 - **Ejecución:** en el homelab del propietario.
 
 ---
@@ -870,6 +961,77 @@ CREATE TABLE closure_adjustments (
   UNIQUE (month, pocket_id, kind)
 );
 -- Disparador (0008): trg_closure_adjustments_immutable rechaza UPDATE y DELETE
+
+-- Avisos bancarios (Hito 12, migración 0009) [PROPUESTO]. Referencia pública N-<id>
+-- Fuentes: cuenta IBAN o tarjeta -> bolsa (RN-65). Solo se guardan los últimos 4 dígitos (RN-73)
+CREATE TABLE bank_sources (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  bank TEXT NOT NULL CHECK (bank IN ('BAC','BN')),
+  kind TEXT NOT NULL CHECK (kind IN ('iban','card')),
+  last4 CHAR(4) NOT NULL CHECK (last4 ~ '^[0-9]{4}$'),
+  pocket_id BIGINT NOT NULL REFERENCES pockets(id) ON DELETE RESTRICT,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  deactivated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (active = (deactivated_at IS NULL))
+);
+-- Una fuente activa no puede estar asignada a dos bolsas (RN-65)
+CREATE UNIQUE INDEX ux_bank_sources_active ON bank_sources (bank, kind, last4) WHERE active;
+
+-- Reglas por comercio (RN-65): el comercio contiene el texto (sin distinguir mayúsculas)
+CREATE TABLE bank_merchant_rules (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  pattern TEXT NOT NULL CHECK (char_length(pattern) BETWEEN 2 AND 40),
+  category_id BIGINT NOT NULL REFERENCES categories(id),
+  pocket_id BIGINT REFERENCES pockets(id),              -- opcional; si falta, la bolsa de la fuente
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  deactivated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (active = (deactivated_at IS NULL))
+);
+
+-- Regla de salario (RN-66): una sola. Si day_from > day_to, la ventana cruza el fin de mes
+CREATE TABLE bank_salary_rule (
+  id SMALLINT PRIMARY KEY CHECK (id = 1),
+  source_id BIGINT NOT NULL REFERENCES bank_sources(id),
+  min_amount BIGINT NOT NULL CHECK (min_amount > 0),    -- colones
+  max_amount BIGINT NOT NULL,
+  day_from INTEGER NOT NULL CHECK (day_from BETWEEN 1 AND 31),
+  day_to INTEGER NOT NULL CHECK (day_to BETWEEN 1 AND 31),
+  CHECK (max_amount >= min_amount)
+);
+
+-- Avisos auténticos (RN-69). No se guarda el correo, el titular ni enlaces (RN-73)
+CREATE TABLE bank_notices (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  bank TEXT NOT NULL CHECK (bank IN ('BAC','BN')),
+  notice_type TEXT CHECK (notice_type IN ('compra','sinpe_debito','sinpe_credito')),  -- NULL si no se reconoció
+  message_hash CHAR(64) NOT NULL UNIQUE,                -- SHA-256 del identificador de mensaje (RN-62)
+  raw_sha256 CHAR(64) NOT NULL,                         -- huella del correo completo
+  dedupe_key TEXT UNIQUE,                               -- llave de RN-62; NULL si no se reconoció
+  received_at TIMESTAMPTZ NOT NULL,
+  occurred_at TIMESTAMPTZ,                              -- fecha y hora del comprobante (RN-64)
+  currency TEXT CHECK (currency IN ('CRC','USD')),
+  original_amount BIGINT CHECK (original_amount > 0),   -- CRC: colones; USD: centavos
+  merchant TEXT CHECK (merchant IS NULL OR char_length(merchant) <= 120),
+  description TEXT CHECK (description IS NULL OR char_length(description) <= 120),  -- concepto (RN-68)
+  source_id BIGINT REFERENCES bank_sources(id),
+  status TEXT NOT NULL
+    CHECK (status IN ('registrado','requiere_atencion','posible_salario','descartado')),
+  attention_reason TEXT CHECK (attention_reason IN ('formato_no_reconocido','fuente_desconocida',
+    'bolsa_archivada','mes_cerrado','posible_duplicado','datos_no_validos','demasiado_antiguo',
+    'sin_tipo_de_cambio')),
+  expense_id BIGINT REFERENCES expenses(id) ON DELETE RESTRICT,
+  income_id BIGINT REFERENCES incomes(id) ON DELETE RESTRICT,
+  resolved_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK (NOT (expense_id IS NOT NULL AND income_id IS NOT NULL)),
+  CHECK ((status = 'registrado') = (expense_id IS NOT NULL OR income_id IS NOT NULL)),
+  CHECK (status <> 'requiere_atencion' OR attention_reason IS NOT NULL)
+);
+CREATE INDEX ix_bank_notices_status ON bank_notices (status);
+-- Disparador (0009): sin DELETE; solo se permite pasar de requiere_atencion o posible_salario a
+-- registrado o descartado (llenando el movimiento y resolved_at); los datos del aviso no cambian
 ```
 
 **Cambios en v0.3:** traducción técnica a PostgreSQL (sin `PRAGMA`; `BOOLEAN`, `DATE`/`TIMESTAMPTZ`, `BIGINT`; mes como `CHAR(7)` con `CHECK` de formato). No cambia ninguna regla.
@@ -899,6 +1061,10 @@ CREATE TABLE closure_adjustments (
 - Las operaciones compuestas (crear bolsa, cerrar mes, anular un ingreso ya repartido, repartir un extra) se ejecutan en una sola transacción.
 - El reparto de un extra suma exactamente 100 % entre bolsas activas (RN-01, RN-07) y exige la ficha de su vista previa.
 - Un pago de gasto fijo pertenece al mes calendario de su fecha y no puede ser anterior al mes de inicio de la plantilla.
+- Un aviso bancario crea un movimiento solo si cumple RN-61; el aviso y su movimiento se guardan en una
+  sola transacción, y la llave única impide un segundo registro aunque el primero se anule (RN-62, RN-71).
+- Una fuente bancaria activa pertenece a una sola bolsa activa (RN-65); una bolsa archivada no recibe
+  avisos (pasan a "requiere atención").
 
 ---
 
@@ -928,7 +1094,7 @@ esquema de la sección 17, con los valores que se guardan para estados, tipos y 
 | Mes calendario del gasto (RN-32) | `expenses.month` | `'YYYY-MM'` |
 | Gasto pendiente de clasificar (RN-34) | `expenses.category_id` | `NULL` |
 | Anulación con registro (RN-53) | `voided`, `voided_at`, `void_reason` en `incomes` y `expenses` | `voided`: `TRUE`, `FALSE` |
-| Clave de operación (12.2.2) | `idempotency_keys` | `tool`: `add_income`, `add_expense`, `void_transaction`, `register_extra_income`, `confirm_allocation`, `manage_recurring`, `create_bolsa`, `archive_bolsa`, `create_goal`, `update_goal`, `transfer_between_bolsas`, `close_month`, `set_surplus_destination` |
+| Clave de operación (12.2.2) | `idempotency_keys` | `tool`: `add_income`, `add_expense`, `void_transaction`, `register_extra_income`, `confirm_allocation`, `manage_recurring`, `create_bolsa`, `archive_bolsa`, `create_goal`, `update_goal`, `transfer_between_bolsas`, `close_month`, `set_surplus_destination`, y desde el Hito 12 `manage_bank_sources`, `manage_merchant_rules`, `manage_salary_rule`, `resolve_bank_notice` |
 | Gasto fijo mensual (8.1) | `recurring_expenses` (`active`) | `TRUE` activo, `FALSE` desactivado |
 | Monto del gasto fijo por mes (8.1) | `recurring_expense_amounts` (`from_month`, `original_amount`) | CRC en colones; USD en centavos |
 | Pago de un gasto fijo (RN-35) | `expenses.recurring_id` | id de la plantilla u omitido |
@@ -941,6 +1107,11 @@ esquema de la sección 17, con los valores que se guardan para estados, tipos y 
 | Estado del mes (RN-49) | `month_closures` (`month`, `status`, `closed_at`) | `cerrado` (sin fila = abierto, salvo si es anterior al último cerrado) |
 | Ajustes de cierre (RN-50, 10.2) | `closure_adjustments` (`month`, `pocket_id`, `kind`, `amount`) | `kind`: `sobrante_no_destinado` (monto +), `sobregasto_no_cubierto` (monto −) |
 | Cierre pendiente (RN-49) | se deriva de `month_closures` y de los meses con movimientos | meses terminados sin cerrar, desde el primero cerrable |
+| Aviso bancario (sección 18) | `bank_notices` (`bank`, `notice_type`, `dedupe_key`, `status`) | `bank`: `BAC`, `BN`; `notice_type`: `compra`, `sinpe_debito`, `sinpe_credito`; `status`: `registrado`, `requiere_atencion`, `posible_salario`, `descartado` |
+| Motivo de atención (RN-69) | `bank_notices.attention_reason` | `formato_no_reconocido`, `fuente_desconocida`, `bolsa_archivada`, `mes_cerrado`, `posible_duplicado`, `datos_no_validos`, `demasiado_antiguo`, `sin_tipo_de_cambio` |
+| Fuente bancaria (RN-65) | `bank_sources` (`bank`, `kind`, `last4`, `pocket_id`) | `kind`: `iban`, `card`; solo los últimos 4 dígitos |
+| Regla por comercio (RN-65) | `bank_merchant_rules` (`pattern`, `category_id`, `pocket_id`) | texto de 2 a 40 caracteres |
+| Regla de salario (RN-66) | `bank_salary_rule` (una sola fila) | cuenta, rango de monto en colones y ventana de días |
 
 **Idioma de los nombres:** decidido en el Hito 1: inglés (ver "Convención de idioma"). Ya están en
 inglés las tablas de los Hitos 4 a 6 (`pockets`, `categories`, `budget_month_allocations`, `incomes`,
@@ -967,3 +1138,4 @@ inglés las tablas de los Hitos 4 a 6 (`pockets`, `categories`, `budget_month_al
 | 0.11 | 2026-11-11 | Hito 9: sección "Cierre de mes (Hito 9)" (regla única de mes cerrado usada por todas las escrituras y comprobada dentro de la transacción, qué mes se cierra y en qué orden, vista previa con datos y con propuesta, validación de 10.1, 10.2, RN-47, RN-50 y RN-52, ficha en dos mitades, transacción con bloqueo consultivo de cierres y bolsas bloqueadas, mes actual cerrado, cierre pendiente, ritual RN-51, destino sugerido 6.5, sin reapertura, CHECK del mes de las transferencias, idempotencia, downgrade y registros); esquema de `month_closures` y `closure_adjustments` en inglés (migración `0008_month_closures`); catálogo con `preview_month_close`, `close_month` y `set_surplus_destination`; regla 12.2.2, validaciones y tabla concepto → tabla actualizadas; se quitan las frases "hasta el Hito 9 todos los meses están abiertos". |
 | 0.12 | 2026-11-12 | Hito 10: API del dashboard en FastAPI (decisión del propietario; deja de estar [ABIERTO]) y dashboard [DECIDIDO]; sección "Dashboard (Hito 10)" (arquitectura, una sola fuente de cifras, contrato de la API, autenticación con cookie firmada y la contraseña del Hito 3, rol de solo lectura comprobado al arrancar, cabeceras, privacidad, acceso privado, registros); sección 13.3 con las fórmulas [PROPUESTO] de ahorrado, disponible, fecha estimada, alertas y evolución; arquitectura de la sección 16 actualizada; medición de memoria del servicio `dashboard`. Sin cambios de esquema. |
 | 0.13 | 2026-11-12 | Hito 10: el propietario decide publicar el dashboard por el túnel de Cloudflare (`dash.puropockets.space`) detrás de Cloudflare Access; el dashboard verifica el JWT de Access (falla cerrada), rechaza peticiones de Cloudflare sin modo público y usa `CF-Connecting-IP` para el límite de intentos. `pyjwt[crypto]` pasa a dependencia directa. |
+| 0.14 | 2026-12-09 | Enmienda 2.0.0 de la constitución (registro automático desde avisos de BAC y BN): sección "Avisos bancarios (Hito 12)" [PROPUESTO] (recorrido Gmail → Email Routing → Worker → servicio `notices`, verificación DKIM sobre el correo crudo con dominio alineado, lectura por plantilla de cada banco, registro con los mismos casos de uso, tipo de cambio del BCCR, interruptor, registros, pruebas sintéticas y límites); filas del stack; cinco tools nuevas en el catálogo y `pending_notices` en `get_summary`; reglas 12.2.2 y 12.2.5 ampliadas; esquema de `bank_sources`, `bank_merchant_rules`, `bank_salary_rule` y `bank_notices` (migración `0009_bank_notices`); alerta en 13.2; privacidad (15) y arquitectura (16); validaciones y tabla concepto → tabla. Sin código todavía. |
