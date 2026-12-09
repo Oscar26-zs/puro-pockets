@@ -74,6 +74,7 @@ from puro_pockets.domain.pockets import (
 )
 from puro_pockets.domain.recurring import RecurringRef, RecurringTemplate, find_recurring
 from puro_pockets.domain.transfers import TransferRef
+from puro_pockets.services.bank_notices import PendingNotices
 from puro_pockets.services.budget import (
     AllocationLine,
     PendingClosureItem,
@@ -283,6 +284,11 @@ class SummaryResult(BaseModel):
     negative_pockets: list[str]
     unassigned: UnassignedSummary = Field(
         description='Extras "sin asignar" (pendientes de repartir, RN-06), de cualquier mes.'
+    )
+    pending_notices: PendingNotices | None = Field(
+        default=None,
+        description="RN-74: avisos bancarios que requieren atención o son posible salario. Si hay "
+        "alguno, ofrécete a revisarlos con list_bank_notices y resolve_bank_notice.",
     )
 
 
@@ -993,6 +999,7 @@ class LedgerService(
             month_closed=closed,
             closure_adjustments=[self._adjustment_item(r, names) for r in adjustments],
             pending_closure=pending_closure_items(self._today(), state),
+            pending_notices=self.pending_notices() if self.pending_notices else None,
         )
 
     async def top_categories(

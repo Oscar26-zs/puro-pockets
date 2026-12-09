@@ -200,6 +200,47 @@ class SqlLedgerStore(SqlBudgetStore):
 
     # --- Ingresos ---
 
+    @staticmethod
+    def _insert_income(conn: Connection, income: NewIncome) -> int:
+        """La fila del ingreso (sin repartos). La usan las tools y los avisos (Hito 12)."""
+        money = income.money
+        return conn.execute(
+            insert(incomes)
+            .values(
+                income_date=income.income_date,
+                kind=income.kind.value,
+                budget_month=str(income.budget_month),
+                amount=money.amount_crc,
+                currency=money.currency.value,
+                original_amount=money.original_amount,
+                exchange_rate=money.exchange_rate,
+                allocation_status="pendiente" if income.pending else "repartido",
+                source=income.source,
+            )
+            .returning(incomes.c.id)
+        ).scalar_one()
+
+    @staticmethod
+    def _insert_expense(conn: Connection, expense: NewExpense) -> int:
+        """La fila del gasto. La usan las tools y los avisos (Hito 12)."""
+        money = expense.money
+        return conn.execute(
+            insert(expenses)
+            .values(
+                expense_date=expense.expense_date,
+                month=str(expense.month),
+                pocket_id=expense.pocket_id,
+                category_id=expense.category_id,
+                description=expense.description,
+                currency=money.currency.value,
+                original_amount=money.original_amount,
+                exchange_rate=money.exchange_rate,
+                amount=money.amount_crc,
+                recurring_id=expense.recurring_id,
+            )
+            .returning(expenses.c.id)
+        ).scalar_one()
+
     def record_income(
         self,
         income: NewIncome,
@@ -209,22 +250,7 @@ class SqlLedgerStore(SqlBudgetStore):
     ) -> dict:
         def work(conn: Connection) -> dict:
             self._guard_months(conn, [income.budget_month])
-            money = income.money
-            income_id = conn.execute(
-                insert(incomes)
-                .values(
-                    income_date=income.income_date,
-                    kind=income.kind.value,
-                    budget_month=str(income.budget_month),
-                    amount=money.amount_crc,
-                    currency=money.currency.value,
-                    original_amount=money.original_amount,
-                    exchange_rate=money.exchange_rate,
-                    allocation_status="pendiente" if income.pending else "repartido",
-                    source=income.source,
-                )
-                .returning(incomes.c.id)
-            ).scalar_one()
+            income_id = self._insert_income(conn, income)
             if lines:
                 insert_lines(conn, income_id, lines)
                 self._settle_goals(conn, income.income_date)
@@ -278,24 +304,7 @@ class SqlLedgerStore(SqlBudgetStore):
     ) -> dict:
         def work(conn: Connection) -> dict:
             self._guard_months(conn, [expense.month])
-            money = expense.money
-            expense_id = conn.execute(
-                insert(expenses)
-                .values(
-                    expense_date=expense.expense_date,
-                    month=str(expense.month),
-                    pocket_id=expense.pocket_id,
-                    category_id=expense.category_id,
-                    description=expense.description,
-                    currency=money.currency.value,
-                    original_amount=money.original_amount,
-                    exchange_rate=money.exchange_rate,
-                    amount=money.amount_crc,
-                    recurring_id=expense.recurring_id,
-                )
-                .returning(expenses.c.id)
-            ).scalar_one()
-            return respond(expense_id)
+            return respond(self._insert_expense(conn, expense))
 
         try:
             return self._write(operation, work)

@@ -1,6 +1,6 @@
 # Constitución de Puro Pockets
 
-**Versión:** 1.0.5
+**Versión:** 2.0.0
 **Ratificada:** 2026-11-09
 **Propietario:** Oscar Zúñiga ("TosTar")
 
@@ -10,13 +10,14 @@ decisiones y la gobernanza del proyecto. Está derivada del documento de origen 
 
 La numeración de las secciones conserva la del documento de origen. Las secciones 12, 13, 15, 16
 y 17 (integración MCP, dashboard, requerimientos no funcionales, arquitectura y esquema de datos)
-están en `docs/plan-tecnico.md`.
+están en `docs/plan-tecnico.md`. La sección 18 (registro automático desde avisos bancarios) es nueva
+en la versión 2.0.0 y no existe en el documento de origen.
 
 ---
 
 ## 1. Visión
 
-Una aplicación **personal y manual** para llevar el control del dinero: cuánto entra, a dónde se va y cuánto se ahorra. El ingreso neto de cada mes se reparte en **bolsas** con porcentajes editables (idea base: 50 % necesidades, 30 % ahorro, 20 % gustos). Todo el registro y las consultas se hacen conversando con Claude, y un dashboard muestra las estadísticas.
+Una aplicación **personal** para llevar el control del dinero: cuánto entra, a dónde se va y cuánto se ahorra. El ingreso neto de cada mes se reparte en **bolsas** con porcentajes editables (idea base: 50 % necesidades, 30 % ahorro, 20 % gustos). El registro y las consultas se hacen conversando con Claude; los movimientos de BAC y BN pueden registrarse solos a partir de los avisos por correo del banco (sección 18). Un dashboard muestra las estadísticas.
 
 **Objetivos:**
 1. Saber en qué se gasta más.
@@ -41,22 +42,23 @@ Una aplicación **personal y manual** para llevar el control del dinero: cuánto
 - Cierre de mes.
 - Estadísticas y dashboard interactivo.
 - Integración con Claude mediante un servidor MCP.
+- Registro automático de movimientos a partir de los avisos por correo de BAC y BN (sección 18).
 
 ### 2.2 Fuera del alcance (por ahora) **[DECIDIDO]**
-- **Conexión con cuentas bancarias o tarjetas.** Todo es manual. No hay tablas de cuentas ni conciliación.
+- **Conexión con cuentas bancarias o tarjetas por API, y conciliación contra el saldo real del banco.** La única entrada automática son los avisos por correo de BAC y BN (sección 18). Todo lo demás es manual: otros bancos, las transferencias de BN (llegan solo por SMS) y cualquier tipo de aviso no listado en RN-60.
 - Producción, multiusuario o venta. Es un proyecto personal.
 - Asesoría financiera. Las recomendaciones de Claude son heurísticas de presupuesto, no asesoría profesional.
 - Monedas distintas de colones y dólares.
 
 ### 2.3 Consecuencia importante
-Como no hay conexión bancaria, la app mide **flujos registrados**, no el saldo real de las cuentas. Si se olvida registrar un gasto, la app y el dinero real se separan. Un "ajuste de saldo" manual queda como idea futura, no como requerimiento actual.
+Como no hay conciliación con el banco, la app mide **flujos registrados**, no el saldo real de las cuentas. Si se olvida registrar un gasto, o llega un movimiento que ningún aviso cubre (por ejemplo, una transferencia de BN), la app y el dinero real se separan. Los avisos automáticos reducen esos olvidos, pero no los eliminan. Un "ajuste de saldo" manual queda como idea futura, no como requerimiento actual.
 
 ---
 
 ## 3. Principios de diseño
 
-1. **La app calcula y valida; Claude interpreta y recomienda; el usuario decide.** La app nunca opina. Claude nunca guarda una decisión financiera sin confirmación.
-2. **Previsualizar antes de confirmar.** Toda operación que reparte o mueve dinero tiene una tool de vista previa (`preview_*`) que no guarda nada, y otra que ejecuta.
+1. **La app calcula y valida; Claude interpreta y recomienda; el usuario decide.** La app nunca opina. Claude nunca guarda una decisión financiera sin confirmación. **Excepción (sección 18):** un movimiento que llega en un aviso bancario verificado se registra sin confirmación, porque es un hecho ya ocurrido en el banco y no una decisión; repartir dinero, moverlo entre bolsas y cerrar un mes siguen exigiendo la aprobación del propietario.
+2. **Previsualizar antes de confirmar.** Toda operación que reparte o mueve dinero tiene una tool de vista previa (`preview_*`) que no guarda nada, y otra que ejecuta. El registro automático de avisos (sección 18) cumple este principio porque nunca reparte ni mueve dinero: un gasto solo resta de su bolsa y un ingreso queda pendiente de reparto.
 3. **Calcular, no guardar números sueltos.** Saldos, avances de metas y sobrantes se derivan del historial de movimientos. No existe un campo "saldo" que se edite a mano.
 4. **Libro mayor inmutable.** Los movimientos no se editan ni se borran. Un error se corrige con un movimiento contrario, una anulación registrada o un ajuste.
 5. **El dinero es entero.** Los cálculos usan colones enteros. Los dólares se guardan en centavos enteros. Nunca `float`.
@@ -64,7 +66,8 @@ Como no hay conexión bancaria, la app mide **flujos registrados**, no el saldo 
 7. **Registrar la realidad antes que imponer reglas.** Un gasto que deja una bolsa en negativo **no se bloquea**: se registra, se avisa y se propone cómo cubrirlo.
 8. **Archivar, no borrar.** Lo que tiene historial (bolsas, metas, categorías) se marca inactivo.
 9. **Historial por mes.** Los porcentajes se guardan por mes para que un cambio actual no altere estadísticas pasadas.
-10. Los datos se almacenan en el servidor del propietario. Al usar Claude mediante MCP, la información consultada y registrada transita por Cloudflare y Anthropic, y el propietario acepta ese tránsito. Las tools devuelven solo la información necesaria para cada consulta (minimización).
+10. Los datos se almacenan en el servidor del propietario. Al usar Claude mediante MCP, la información consultada y registrada transita por Cloudflare y Anthropic, y el propietario acepta ese tránsito. Los avisos bancarios transitan además por el Gmail del propietario y por Cloudflare Email Routing, y el propietario también acepta ese tránsito. Las tools devuelven solo la información necesaria para cada consulta (minimización).
+11. **Lo que llega de afuera no es confiable hasta que se verifica.** Un aviso bancario solo se registra si su firma DKIM y su remitente comprueban que lo envió el banco (RN-61); el texto libre que escribe un tercero nunca decide nada (RN-68).
 
 ---
 
@@ -87,6 +90,9 @@ Como no hay conexión bancaria, la app mide **flujos registrados**, no el saldo 
 | **Tipo de cambio** | Colones por dólar, usado al convertir un movimiento en USD. Se guarda en cada movimiento. |
 | **Cierre de mes** | Proceso donde se resuelven déficits y se decide el destino de los sobrantes. |
 | **MCP** | Model Context Protocol: estándar para darle herramientas (tools) a Claude. |
+| **Aviso bancario** | Correo automático de BAC o BN que informa de un movimiento (sección 18). |
+| **Fuente bancaria** | Cuenta IBAN o tarjeta (por sus últimos 4 dígitos) asignada a una bolsa, para saber a qué bolsa corresponde un aviso. |
+| **Requiere atención** | Estado de un aviso auténtico que no se pudo registrar solo (RN-69). |
 
 ---
 
@@ -136,7 +142,7 @@ Ejemplo: USD 10,00 a ₡512,34  →  1 000 × 51 234 / 10 000 = 5 123,4  →  �
 ```
 
 - En el dashboard, los totales se muestran en colones. Mostrar un equivalente en dólares es opcional.
-- Los detalles de esta política (fuente del tipo de cambio, ahorros que se quieran conservar en dólares) están en la decisión #12, resuelta el 2026-11-10.
+- Los detalles de esta política (fuente del tipo de cambio, ahorros que se quieran conservar en dólares) están en la decisión #12, resuelta el 2026-11-10. Excepción: en un aviso bancario automático en dólares el tipo de cambio lo pone el BCCR, no el propietario (RN-67).
 
 ### 5.5 Saldo inicial **[DECIDIDO]**
 - **RN-54:** la app **arranca con una carga de saldo inicial**: el dinero que ya existe al comenzar, repartido por **montos explícitos** entre las bolsas (no por porcentajes). Claude puede ayudar a proponer el reparto.
@@ -380,9 +386,100 @@ Los ingresos pendientes de repartir quedan fuera de la igualdad y se muestran ap
 |---|---|---|
 | 11 | Metas por bolsa | **Una sola meta activa por bolsa** (RN-22). Para otra meta, se crea otra bolsa acumulable: evita el avance ambiguo al compartir el mismo dinero. |
 
+### 14.1.3 Resueltas el 2026-11-14 y el 2026-12-09 (enmienda 2.0.0)
+
+| # | Tema | Decisión |
+|---|---|---|
+| 13 | Registro desde avisos bancarios | Los avisos por correo de BAC y BN se registran **sin confirmación del propietario** si pasan la verificación de RN-61 (2026-11-14). Es una excepción al principio 3.1 y a 2.2. |
+| 14 | Dólares en avisos | En un aviso automático en USD, el tipo de cambio es el de **venta del BCCR** de la fecha del comprobante (2026-11-14). **Modifica la decisión #12 (a)** solo para avisos automáticos; en un registro manual el tipo de cambio sigue indicándolo el propietario y nunca se asume. |
+| 15 | Alcance de los avisos | Solo **BAC** (compra, SINPE debitada, SINPE acreditada) y **BN** (compra con tarjeta). Las transferencias de BN quedan manuales porque solo llegan por SMS, que no tiene firma verificable (2026-12-09). |
+| 16 | Bolsa de un aviso | Cada **cuenta IBAN o tarjeta** se asigna a una bolsa (2026-12-09); además, reglas por comercio y "pendiente de clasificar" (RN-65). |
+
 ### 14.2 Abiertas y aplazadas
 
-No hay decisiones abiertas ni aplazadas.
+No hay decisiones [ABIERTO] ni [APLAZADO]. Quedan por confirmar por el propietario, al aprobar la
+enmienda 2.0.0 o en la spec del Hito 12, los puntos [PROPUESTO] de la sección 18 (criterio de posible
+duplicado, regla de salario, antigüedad máxima de 7 días, reglas por comercio y no guardar el correo
+completo) y el orden del Hito 12 respecto del Hito 11 (`HITOS.md`).
+
+---
+
+## 18. Registro automático desde avisos bancarios **[PROPUESTO]**
+
+Nueva en la versión 2.0.0. BAC y BN mandan por correo un aviso de cada movimiento; esta sección
+permite que la app lo registre sola, sin que el propietario lo escriba. Lo que el propietario ya
+decidió está marcado [DECIDIDO]; los detalles que se asumen para poder construirlo, [PROPUESTO] hasta
+que los confirme. No hay conexión por API con ningún banco: solo se leen correos.
+
+### 18.1 Alcance
+- **RN-60 [DECIDIDO]:** solo se leen estos avisos. De **BAC**: compra con tarjeta, transferencia SINPE
+  debitada y transferencia SINPE acreditada. De **BN**: compra con tarjeta. Todo lo demás (BCR, Banco
+  Popular, las transferencias de BN, que solo llegan por SMS, retiros y cualquier otro aviso) sigue
+  siendo manual. Agregar un banco o un tipo de aviso es una enmienda MINOR de esta sección.
+
+### 18.2 Verificación y duplicados
+- **RN-61 [DECIDIDO]:** un aviso se registra solo si cumple **todo** lo siguiente; si falla algo, no se
+  registra solo:
+  1. viene de una dirección permitida de ese banco;
+  2. tiene una firma DKIM válida cuyo dominio es el del remitente, verificada por el propio servidor
+     sobre el correo completo (nunca se confía en lo que digan Gmail o Cloudflare);
+  3. su formato lo reconoce exactamente una plantilla de ese banco;
+  4. su llave única (RN-62) no se ha visto;
+  5. sus datos son válidos: monto entero positivo, fecha real y no futura, moneda CRC o USD.
+- **RN-62 [DECIDIDO]:** cada aviso tiene una llave única, y un aviso con una llave ya vista no crea otro
+  movimiento. La llave es: para una transferencia SINPE, banco + tipo + número de referencia; para una
+  compra, banco + últimos 4 de la tarjeta + número de autorización + fecha + monto (y la referencia, si
+  viene). Además se rechaza un correo con el mismo identificador de mensaje. Esto vale aunque el aviso
+  llegue dos veces, por dos caminos o meses después (la firma de BN no caduca).
+
+### 18.3 Qué se registra
+- **RN-63 [DECIDIDO]:** un aviso que cumple RN-61 se registra **sin pedir confirmación**. Una compra o
+  una transferencia debitada es un **gasto**; una transferencia acreditada es un **ingreso extra
+  pendiente** ("sin asignar", RN-04 a 06). El registro automático **nunca reparte dinero, mueve dinero
+  entre bolsas ni cierra un mes**: eso sigue exigiendo la aprobación del propietario.
+- **RN-64 [DECIDIDO]:** la fecha del movimiento es la del comprobante, no la de recepción del correo
+  (BN avisa con retraso). El gasto pertenece al mes calendario de esa fecha (RN-32) y el extra, a ese
+  mismo mes (RN-09). Si ese mes está cerrado (RN-44, RN-48), el aviso no se registra y pasa a
+  "requiere atención".
+- **RN-65:** la **bolsa** sale de la fuente del aviso. **[DECIDIDO]** cada cuenta IBAN o tarjeta
+  (identificada por sus últimos 4 dígitos) se asigna a una bolsa, y una fuente no puede estar asignada
+  a dos. **[PROPUESTO]** el propietario puede definir reglas por comercio (texto que contiene el
+  comercio → categoría y, opcionalmente, bolsa); sin regla, el gasto queda sin categoría
+  ("pendiente de clasificar", RN-34) en la bolsa de la fuente. Un aviso de una fuente desconocida o
+  asignada a una bolsa archivada pasa a "requiere atención".
+- **RN-66:** un depósito que sea el salario no se registra solo. **[DECIDIDO]** queda para el ritual de
+  fin de mes (RN-51), donde el propietario lo confirma como ingreso base; cualquier otro crédito es un
+  extra pendiente (RN-63). **[PROPUESTO]** el propietario define una regla de salario (cuenta de
+  destino, rango de monto y días del mes); un aviso acreditado que la cumple se marca "posible salario"
+  y no crea ningún ingreso. La regla nunca usa el concepto del aviso (RN-68).
+- **RN-67 [DECIDIDO]:** un aviso en dólares se convierte con el **tipo de cambio de venta del BCCR** de
+  la fecha del comprobante, y se guarda en el movimiento (RN-57). Si el BCCR no lo entrega, el aviso
+  pasa a "requiere atención": nunca se asume ni se reutiliza otro (decisión #14).
+- **RN-68 [DECIDIDO]:** el concepto de una transferencia SINPE es texto libre que escribe un tercero:
+  es un dato **no confiable**. Se guarda como descripción (hasta 120 caracteres, sin interpretarlo) y
+  **nunca** decide la categoría, el tipo de ingreso ni el salario. El nombre del comercio de una compra
+  solo se usa en las reglas por comercio de RN-65.
+
+### 18.4 Cuando algo no cuadra
+- **RN-69 [DECIDIDO]:** un aviso auténtico que no se puede registrar solo queda guardado como
+  **"requiere atención"**, con su motivo, sin crear ningún movimiento y sin borrarse nunca. Motivos:
+  formato no reconocido, fuente desconocida, bolsa archivada, mes cerrado, posible duplicado (RN-70),
+  datos no válidos (RN-61, punto 5), aviso demasiado antiguo (RN-72) y dólares sin tipo de cambio. El propietario lo resuelve: lo registra
+  (con los datos corregidos si hace falta) o lo descarta. Un correo que no es auténtico (remitente no
+  permitido o firma inválida) no se guarda: solo se cuenta en los registros, sin datos.
+- **RN-70 [DECIDIDO, criterio PROPUESTO]:** si ya existe un gasto vigente registrado a mano con el
+  mismo monto en colones, la misma fecha y la misma bolsa, el aviso no se registra solo: pasa a
+  "requiere atención" como posible duplicado.
+- **RN-71 [DECIDIDO]:** un movimiento creado por un aviso es un movimiento normal: se corrige con
+  anulación y registro nuevo (RN-53). Anularlo **no** permite que el mismo aviso lo registre otra vez
+  (su llave sigue ocupada, RN-62).
+- **RN-72 [PROPUESTO]:** un aviso cuya fecha en el encabezado es más de 7 días anterior a su recepción
+  pasa a "requiere atención" (defensa contra el reenvío de correos viejos).
+- **RN-73 [PROPUESTO]:** de cada aviso se guardan solo los datos necesarios (llave, fecha, monto,
+  moneda, comercio o concepto, fuente, estado) y la huella del correo. **No se guarda el correo
+  completo**, ni el nombre del titular ni los enlaces.
+- **RN-74 [PROPUESTO]:** los avisos que requieren atención y los posibles salarios se muestran en
+  `get_summary` y en el dashboard, igual que el cierre pendiente (RN-49).
 
 
 ---
@@ -415,6 +512,10 @@ El flujo de trabajo y el orden de los hitos están en `HITOS.md`.
 4. **Cada hito incluye sus propias pruebas automáticas** y no se cierra con pruebas fallando. Las
    specs deben pedir las pruebas de forma explícita, porque la plantilla de tareas de Spec Kit las
    trata como opcionales por defecto.
+5. **El registro automático solo acepta lo verificado.** El endpoint que recibe avisos bancarios solo
+   acepta peticiones firmadas por el propietario y nunca crea un movimiento sin cumplir RN-61. Los
+   correos reales del propietario no se suben al repositorio: las pruebas usan avisos sintéticos con
+   el formato de cada banco.
 
 ### Estados de las decisiones
 
@@ -441,7 +542,7 @@ su número.
   cambio PATCH.
 - Si una enmienda toca una regla `RN-xx`, se revisan las specs que la citan.
 
-**Versión**: 1.0.5 | **Ratificada**: 2026-11-09 | **Última enmienda**: 2026-11-11
+**Versión**: 2.0.0 | **Ratificada**: 2026-11-09 | **Última enmienda**: 2026-12-09
 
 ---
 
@@ -455,3 +556,4 @@ su número.
 | 1.0.3 | 2026-11-11 | PATCH aprobado por el propietario: la decisión #11 (metas por bolsa) pasa a resuelta (sección 14.1.2) y RN-22 pasa de [PROPUESTO] a [DECIDIDO]. RN-24, RN-28 y RN-29 siguen [PROPUESTO]. No cambia el significado de ninguna regla. |
 | 1.0.4 | 2026-11-11 | PATCH aprobado por el propietario: RN-58 (aviso del efecto de una transferencia sobre el avance de la meta) pasa de [PROPUESTO] a [DECIDIDO]. No cambia el significado de ninguna regla. |
 | 1.0.5 | 2026-11-11 | PATCH aprobado por el propietario: RN-51 (el cierre del mes que termina y el reparto del salario nuevo forman un solo ritual de fin de mes) pasa de [PROPUESTO] a [DECIDIDO]. No cambia el significado de ninguna regla. |
+| 2.0.0 | 2026-12-09 | **MAJOR**, solicitado por el propietario (preferencias del 2026-11-14 y decisiones del 2026-12-09): registro automático de movimientos desde los avisos por correo de BAC y BN. Cambia el principio 3.1 (excepción para avisos verificados), aclara el 3.2, amplía el 10 y agrega el 11; cambia 2.2 (la lectura de avisos deja de estar fuera del alcance) y adapta 1, 2.1 y 2.3; la decisión #12 (a) tiene una excepción para avisos en USD (decisión #14); agrega las decisiones #13 a #16, la sección 18 (RN-60 a RN-74, de los cuales RN-65, 66, 70, 72, 73 y 74 con partes [PROPUESTO]), tres términos del glosario y la regla no negociable 5. No modifica ninguna regla `RN-xx` existente. |

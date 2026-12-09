@@ -117,6 +117,8 @@ class LedgerCore:
         self._today = today
         self._rates = rate_range
         self._now = now or (lambda: datetime.now(UTC))
+        # Avisos bancarios (Hito 12, RN-74): lo conecta el arranque; sin él, no hay avisos
+        self.pending_notices: Callable[[], BaseModel] | None = None
 
     def _data(self) -> LedgerData:
         return LedgerData(

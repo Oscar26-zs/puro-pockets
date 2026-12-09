@@ -1,7 +1,7 @@
 # Puro Pockets: hoja de ruta por hitos
 
-**Versión:** 0.12 (borrador)
-**Fecha:** 2026-11-09
+**Versión:** 0.15 (borrador)
+**Fecha:** 2026-12-09
 **Fuentes de verdad:** reglas en `.specify/memory/constitution.md` (referenciadas como `RN-xx`); técnica en `docs/plan-tecnico.md`.
 **Este documento define:** qué entrega cada hito, en qué orden y cuándo se considera terminado. No repite reglas de negocio ni el esquema de datos: los referencia.
 
@@ -63,8 +63,9 @@ Las reglas no negociables (datos reales, capa de negocio, invariante de integrid
 | 7 | Bolsas flexibles y metas | Crear y archivar bolsas con reajuste, metas | RN-13 a 25, 28, 29 |
 | 8 | Transferencias | Mover dinero entre bolsas con registro | RN-39 a 44, 58; completa RN-18 |
 | 9 | Cierre de mes | Déficits, sobrantes, cierre atómico y meses cerrados | RN-44, 46 a 53, 58; 6.5 |
-| 10 | Dashboard | Estadísticas y gráficos | Sección 13 del plan técnico |
+| 10 | Dashboard | Estadísticas y gráficos, de solo lectura, detrás de Cloudflare Access | Sección 13 del plan técnico; muestra RN-06, 38, 48 a 50 y 53 |
 | 11 | Operación y endurecimiento | Respaldos probados, monitoreo, revisión de seguridad | (no funcional) |
+| 12 | Registro automático desde avisos bancarios (orden por confirmar) | Avisos por correo de BAC y BN registrados solos, con verificación y sin duplicados | RN-60 a 74; usa RN-04 a 06, 09, 32, 34, 44, 48, 51, 53, 57 |
 
 El **MVP usable** llega al terminar el Hito 5: puedes cargar tu saldo inicial, registrar tu salario y tus gastos desde Claude y ver el estado de cada bolsa.
 
@@ -72,9 +73,14 @@ El **MVP usable** llega al terminar el Hito 5: puedes cargar tu saldo inicial, r
 
 ## 3. Decisiones que bloquean hitos
 
-| Decisión pendiente | Debe resolverse antes de | Dónde se resuelve |
-|---|---|---|
-| Framework de la API para el dashboard | Hito 10 | `/speckit-clarify` del Hito 10 |
+No hay decisiones pendientes que bloqueen hitos. La última (framework de la API del dashboard) se
+resolvió en el Hito 10: FastAPI, registrado en `docs/plan-tecnico.md`.
+
+**Por confirmar (no bloquea el Hito 11):** el orden del Hito 12 (registro desde avisos bancarios).
+Está numerado 12 para no renumerar el Hito 11, pero como agrega un endpoint público nuevo, conviene
+que el Hito 11 (revisión de seguridad) lo cubra: el propietario decide si el Hito 12 va antes. El
+Hito 12 también exige que el propietario apruebe la enmienda 2.0.0 de la constitución y confirme los
+puntos [PROPUESTO] de su sección 18.
 
 ---
 
@@ -422,20 +428,49 @@ RN-51 quedó decidida el 2026-11-11 (constitución 1.0.5).
 **Objetivo:** ver tus finanzas en gráficos y tablas, en privado.
 
 ### Entregables
-- **Capa de lectura (API)** que reutiliza `services/`, sin duplicar reglas. Framework por decidir en este hito.
-- **Dashboard** en React + Vite + TypeScript + Tailwind, con gráficos.
-- **Componentes** de la sección 13.2 del plan técnico (`docs/plan-tecnico.md`): tarjetas, progreso por bolsa (original vs. ajustado), dona por categoría, evolución mensual, tabla con filtros, fijos pagados y pendientes, tarjeta por meta, alertas.
-- **Acceso privado:** el dashboard no se expone por el túnel público; se accede por VPN privada (por ejemplo Tailscale) o red local.
-- **Autenticación propia del dashboard.**
+- **Capa de lectura (API)** en **FastAPI** (decisión del propietario, 2026-11-12), solo `GET` salvo
+  el inicio y el cierre de sesión, que reutiliza `services/` (las mismas lecturas que
+  `get_summary`, `get_bolsa_status`, `get_goal_progress`, `list_transactions`, `top_categories` y
+  `list_pending_recurring`) sin duplicar reglas; los cálculos nuevos (ahorrado, disponible del mes,
+  fecha estimada, alertas, evolución) en `domain/stats.py` (sección 13.3 del plan técnico).
+- **Dashboard** en React + Vite + TypeScript + Tailwind + Recharts (`web/`), con el diseño de
+  `docs/dashboard.md` (tokens, tipografía, puntos de corte, componentes, `copy.ts`, `format.ts`).
+- **Componentes** de la sección 13.2 del plan técnico (`docs/plan-tecnico.md`) con el diseño de
+  `docs/dashboard.md`: tarjetas, progreso por bolsa (original vs. ajustado), dona por categoría,
+  evolución mensual, tabla con filtros, fijos pagados y pendientes, tarjeta por meta, alertas.
+- **Acceso:** servicio `dashboard` de Compose (perfil `dashboard`) en `127.0.0.1` (túnel SSH) y,
+  por decisión del propietario del 2026-11-12, también en `dash.puropockets.space` por el túnel de
+  Cloudflare, **siempre detrás de Cloudflare Access** (solo el correo del propietario). El dashboard
+  verifica el token de Access en cada petición que llega por Cloudflare (403 sin él) y luego pide la
+  contraseña. El MCP no sirve rutas del dashboard.
+- **Autenticación propia del dashboard:** la contraseña del propietario (argon2 del Hito 3), cookie
+  firmada HttpOnly y SameSite=Strict de 12 h, límite de intentos; sin tablas nuevas.
+- **Rol de solo lectura** (`scripts/create_dashboard_role.sql`) sin acceso a `oauth_*`; la API se
+  niega a arrancar con un rol que puede escribir o leer `oauth_*`.
+- **Cabeceras de seguridad y privacidad:** CSP, sin CORS, sin CDN ni analíticas, nada financiero en
+  el almacenamiento del navegador ni en la URL (solo el mes).
 
 ### Prompt para /speckit-specify
 > El propietario quiere consultar en una página web privada cuánto ingresó, cuánto gastó y cuánto le queda por bolsa, en qué categorías gasta más, cómo evolucionan sus meses y cómo van sus metas de ahorro. Los datos deben coincidir exactamente con los que le reporta Claude. Incluye pruebas automáticas que verifiquen los criterios de aceptación.
 
 ### Terminado cuando
-- Los totales del dashboard coinciden con `get_summary` para el mismo mes.
-- El dashboard no es accesible desde internet público.
+- Los totales del dashboard coinciden con `get_summary` para el mismo mes, y bolsas, metas y
+  movimientos con `get_bolsa_status`, `get_goal_progress` y `list_transactions` (prueba con las
+  tools por MCP).
+- Desde internet solo se llega al dashboard por `dash.puropockets.space` y pasando Cloudflare
+  Access: sin un token de Access válido (vencido, de otra aplicación, de otro equipo o mal firmado),
+  todo responde 403, incluso el inicio de sesión; `mcp.puropockets.space` no sirve `/` ni `/api`; el
+  puerto solo se publica en `127.0.0.1`.
 - Los movimientos anulados se distinguen y no suman.
 - Los totales se muestran en colones.
+- Sin sesión, todo `/api` responde 401; otro verbo, 405; la contraseña mala y el exceso de intentos
+  se rechazan; la cookie es HttpOnly y SameSite=Strict.
+- La API no arranca con un rol que puede escribir en tablas de negocio o leer `oauth_*`.
+- "Ahorrado" y la evolución coinciden con un conjunto sintético calculado a mano.
+- Los registros no tienen montos, notas, descripciones ni nombres de metas.
+- Sin scroll horizontal de 320 a 1920 px, navegación con objetivos de 44 px y sin violaciones graves
+  de accesibilidad en claro y oscuro (Playwright y axe, en el equipo de desarrollo).
+- Las pruebas de los hitos anteriores siguen pasando.
 
 ---
 
@@ -462,6 +497,74 @@ RN-51 quedó decidida el 2026-11-11 (constitución 1.0.5).
 
 ---
 
+## Hito 12: Registro automático desde avisos bancarios
+
+**Objetivo:** que los avisos por correo de BAC y BN se registren solos, sin duplicarse y sin que un
+correo falso pueda crear un movimiento. Antes de empezar: el propietario aprueba la enmienda 2.0.0 de
+la constitución (sección 18) y se confirma el orden respecto del Hito 11.
+
+Alcance (RN-60): **BAC** (compra con tarjeta, SINPE debitada y SINPE acreditada) y **BN** (compra con
+tarjeta). Las transferencias de BN llegan solo por SMS y siguen manuales; BCR y Banco Popular quedan
+fuera.
+
+### Entregables
+- **Recepción:** dirección `avisos@puropockets.space` con Cloudflare Email Routing y un Email Worker que
+  entrega el correo crudo, firmado con HMAC, al servicio `notices` (`avisos.puropockets.space`, detrás
+  de Cloudflare Access), con reenvío a una bandeja de respaldo si el servicio falla. Pasos manuales
+  del propietario: el filtro de Gmail por remitente en **cada** cuenta donde llega un banco, y la
+  verificación de que la firma de BN también sobrevive al reenvío (la de BAC ya se comprobó el
+  2026-12-09).
+- **Verificación (RN-61):** remitente permitido, DKIM verificado por el servidor con dominio igual al
+  del remitente, formato reconocido, llave única y datos válidos. Un correo no auténtico no se guarda.
+- **Parsers** de cada plantilla (BAC compra, BAC SINPE, BN compra) como funciones puras, con montos en
+  enteros, fechas de Costa Rica y sin abrir enlaces ni imágenes.
+- **Duplicados (RN-62, 70, 71):** llave única y identificador de mensaje con índice único; posible
+  duplicado contra un gasto manual; anular un movimiento automático no lo reabre.
+- **Fuentes y bolsas (RN-65):** asignar cuentas IBAN y tarjetas a bolsas, reglas por comercio y
+  "pendiente de clasificar".
+- **Registro (RN-63, 64, 66, 67):** compras y débitos como gastos, créditos como extras pendientes,
+  posible salario para el ritual de fin de mes, tipo de cambio del BCCR para USD, mes cerrado a
+  "requiere atención".
+- **Requiere atención (RN-69, 72, 73, 74):** estado, motivos, resolución por tool, alerta en
+  `get_summary` y en el dashboard, y sin guardar el correo completo.
+- **Migración** `0009_bank_notices` que conserva los datos del Hito 10 o 11, con downgrade protegido.
+- **Tools:** `manage_bank_sources`, `manage_merchant_rules`, `manage_salary_rule`, `list_bank_notices`,
+  `resolve_bank_notice`; `get_summary` agrega `pending_notices`.
+- **Pruebas** con avisos **sintéticos** firmados en la prueba (no se suben correos reales) y el
+  invariante 11.4.
+
+### Prompt para /speckit-specify
+> El propietario quiere que los avisos por correo de sus compras con tarjeta y transferencias SINPE de BAC, y de sus compras con tarjeta de BN, se registren solos como gastos o ingresos extra pendientes, sin tener que escribirlos. Un correo falso o repetido no debe crear ni duplicar un movimiento. Cada cuenta o tarjeta se asigna a una bolsa, y lo que no se pueda registrar solo debe quedar visible para que lo revise. Incluye pruebas automáticas que verifiquen los criterios de aceptación.
+
+### Riesgos y mitigaciones
+- Un correo falso crea gastos: verificación DKIM con dominio alineado, lista de remitentes y llave única.
+- Un banco cambia el formato de su aviso: el aviso queda como "formato no reconocido", no se registra mal.
+- La firma de BN no caduca y se podría reenviar un correo viejo: llave única y límite de antigüedad.
+- El reenvío de Gmail altera un correo: se comprueba con avisos reales antes de construir.
+- El servicio nuevo expone un endpoint público: HMAC, Cloudflare Access, rol de base de datos propio
+  e interruptor `BANK_NOTICES_ENABLED`.
+
+### Terminado cuando
+- Un aviso real de BAC (compra y SINPE) y uno de BN (compra), reenviados por el filtro de Gmail,
+  crean exactamente un movimiento cada uno, con la bolsa de su fuente.
+- El mismo correo recibido dos veces, o dos correos con la misma llave, no duplican el movimiento.
+- Un correo con remitente falso, con la firma de un tercero sin la del banco o con el cuerpo alterado
+  no crea ningún movimiento ni se guarda.
+- Un SINPE acreditado crea un extra pendiente ("sin asignar") y nunca se reparte solo; uno que cumple
+  la regla de salario queda como "posible salario" y no crea ingreso.
+- Un aviso de una fuente desconocida, de una bolsa archivada, de un mes cerrado, de un correo viejo,
+  en dólares sin tipo de cambio o igual a un gasto manual queda en "requiere atención" sin crear nada.
+- Anular un movimiento automático y recibir otra vez su aviso no lo vuelve a registrar.
+- Un aviso en dólares se convierte con el tipo de cambio de venta del BCCR de su fecha.
+- Resolver un aviso (registrar o descartar) funciona por tool, con vista previa y aprobación explícita.
+- Los registros no tienen montos, comercios, conceptos, direcciones ni IBAN; no se guarda el correo
+  completo.
+- Dos avisos iguales simultáneos crean un solo movimiento (prueba de concurrencia contra Postgres).
+- La migración conserva los datos del hito anterior y su downgrade está protegido.
+- La prueba del invariante sigue pasando, y las pruebas de los hitos anteriores también.
+
+---
+
 ## 4. Registro de cambios
 
 | Versión | Fecha | Cambio |
@@ -478,3 +581,6 @@ RN-51 quedó decidida el 2026-11-11 (constitución 1.0.5).
 | 0.10 | 2026-11-11 | Se quita de la sección 3 la decisión #11 (resuelta; constitución 1.0.3). Hito 7: entregables con la migración `0006_pockets_goals` (conserva los datos del Hito 6), reajuste que escribe el conjunto completo del mes, archivado que redistribuye el mes actual y los futuros, metas evaluadas en cada operación que sube un saldo, metas en el contexto del extra; reglas de la vista general y del entregable de metas ajustadas (RN-26 y 27 derogadas, RN-30 resuelta); cuatro criterios más en "Terminado cuando". Hito 8: pruebas pendientes del archivado de bolsas con saldo. |
 | 0.11 | 2026-11-11 | Hito 8: RN-58 decidida (constitución 1.0.4); vista general sin RN-45 (derogada) y con RN-18 completada; entregables con la migración `0007_transfers` (conserva los datos del Hito 7), tabla inmutable en inglés, vista previa con ficha, bloqueo de las dos bolsas, presupuesto ajustado con una sola función, advertencia de sobregasto con los cálculos nuevos e invariante con transferencias; cuatro criterios más en "Terminado cuando" (concurrencia, inmutabilidad, aprobación explícita, migración y downgrade). |
 | 0.12 | 2026-11-11 | Nuevo flujo de trabajo por hito desde el Hito 9 (sección 1): Claude escribe `spec.md`, un `plan.md` delgado con todo dentro y un `progreso.md`, hace una autorrevisión contra la constitución e implementa de una vez, sin los comandos de Spec Kit (decisión del propietario, 2026-11-11). Hito 9: RN-51 decidida (constitución 1.0.5); vista general con RN-44, 46 a 53, 58 y 6.5; entregables con la migración `0008_month_closures`, la regla única de mes cerrado para todas las tools, la alerta de cierre pendiente, el ritual en las instrucciones del servidor y el destino sugerido; seis criterios más en "Terminado cuando". Se quitan de los Hitos 5 y 8 las frases "todos los meses están abiertos". |
+| 0.13 | 2026-11-12 | Se quita de la sección 3 la decisión del framework de la API del dashboard (resuelta por el propietario: FastAPI; registrada en `docs/plan-tecnico.md` v0.12). Hito 10: entregables con la referencia de diseño al archivo real (`docs/dashboard.md`), la capa de lectura que reutiliza `services/`, el servicio `dashboard` en red privada, la autenticación propia con la contraseña del Hito 3, el rol de solo lectura comprobado al arrancar, cabeceras y privacidad; vista general con las reglas que muestra; seis criterios más en "Terminado cuando". |
+| 0.14 | 2026-11-12 | Hito 10: el propietario decide publicar el dashboard por el túnel de Cloudflare en `dash.puropockets.space`, siempre detrás de Cloudflare Access y de su contraseña (antes: solo red privada). Entregable de acceso y criterio "no accesible desde internet" ajustados: sin token de Access válido, 403. |
+| 0.15 | 2026-12-09 | Nuevo Hito 12, registro automático desde avisos bancarios de BAC y BN (enmienda 2.0.0 de la constitución, sección 18, RN-60 a RN-74; plan técnico v0.14): vista general, nota en la sección 3 sobre su orden (por confirmar, sin renumerar el Hito 11), entregables, prompt, riesgos y 12 criterios de "Terminado cuando". Las transferencias de BN, BCR y Banco Popular quedan fuera. |

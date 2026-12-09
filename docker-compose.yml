@@ -91,5 +91,87 @@ services:
       mcp:
         condition: service_healthy
 
+  dashboard:
+    # Dashboard de solo lectura (Hito 10): API en /api y frontend compilado.
+    # Solo arranca con el perfil "dashboard" (COMPOSE_PROFILES=tunnel,dashboard en el homelab).
+    # Local: puerto en 127.0.0.1 (o DASHBOARD_BIND_IP) para el túnel SSH. Público (decisión del
+    # propietario, 2026-11-12): el túnel de Cloudflare llega a http://dashboard:8080 por la red
+    # interna con el nombre DASHBOARD_PUBLIC_HOSTNAME, SIEMPRE detrás de Cloudflare Access; el
+    # dashboard verifica el token de Access y rechaza (403) lo que llegue por Cloudflare sin él.
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    profiles: ["dashboard"]
+    restart: unless-stopped
+    environment:
+      # Rol de SOLO LECTURA (scripts/create_dashboard_role.sql), con host "db". Sin respaldo al rol
+      # propietario: si falta o puede escribir, el dashboard no arranca.
+      DASHBOARD_DATABASE_URL: ${DASHBOARD_DATABASE_URL:-}
+      DASHBOARD_SESSION_SECRET: ${DASHBOARD_SESSION_SECRET:-}
+      DASHBOARD_COOKIE_SECURE: ${DASHBOARD_COOKIE_SECURE:-true}
+      # Publicación por Cloudflare: los tres juntos o ninguno
+      DASHBOARD_PUBLIC_HOSTNAME: ${DASHBOARD_PUBLIC_HOSTNAME:-}
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      # La misma contraseña del propietario (hash argon2 del Hito 3)
+      OWNER_PASSWORD_HASH: ${OWNER_PASSWORD_HASH:-}
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-2}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Costa_Rica}
+      USD_RATE_MIN: ${USD_RATE_MIN:-300}
+      USD_RATE_MAX: ${USD_RATE_MAX:-1000}
+    ports:
+      - "${DASHBOARD_BIND_IP:-127.0.0.1}:${DASHBOARD_PORT:-8080}:8080"
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+
+  notices:
+    # Entrada de avisos bancarios (Hito 12, etapa B): POST /inbound desde el Email Worker.
+    # Solo arranca con el perfil "notices" (COMPOSE_PROFILES=tunnel,dashboard,notices). Misma
+    # imagen que el MCP, otro comando. Sin puertos publicados: el túnel de Cloudflare llega a
+    # http://notices:8090 por la red interna, SIEMPRE detrás de Cloudflare Access (service token).
+    # Apagado por defecto: BANK_NOTICES_ENABLED=false → 503 a todo correo.
+    build: .
+    profiles: ["notices"]
+    restart: unless-stopped
+    command: ["python", "-m", "puro_pockets.notices"]
+    environment:
+      # Rol propio pp_notices (scripts/create_notices_role.sql), host "db". Sin respaldo al rol
+      # propietario: si falta o tiene permisos de más, el servicio no arranca.
+      NOTICES_DATABASE_URL: ${NOTICES_DATABASE_URL:-}
+      BANK_NOTICES_ENABLED: ${BANK_NOTICES_ENABLED:-false}
+      NOTICES_HMAC_SECRET: ${NOTICES_HMAC_SECRET:-}
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      NOTICES_CF_ACCESS_AUD: ${NOTICES_CF_ACCESS_AUD:-}
+      NOTICES_HOST: 0.0.0.0
+      NOTICES_PORT: "8090"
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-2}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Costa_Rica}
+      USD_RATE_MIN: ${USD_RATE_MIN:-300}
+      USD_RATE_MAX: ${USD_RATE_MAX:-1000}
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:

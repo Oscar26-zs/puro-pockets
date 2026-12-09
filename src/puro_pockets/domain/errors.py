@@ -245,3 +245,26 @@ class ClosureProposalInvalid(DomainError):
 
     def __init__(self, reason: str) -> None:
         super().__init__(f"La propuesta de cierre no es válida: {reason}")
+
+
+# --- Avisos bancarios (Hito 12) ---
+
+
+class NoticeNotFound(DomainError):
+    def __init__(self, reference: str) -> None:
+        super().__init__(f"No existe el aviso {reference}. Consúltalo con list_bank_notices.")
+
+
+class NoticeNotResolvable(DomainError):
+    """El aviso ya no está pendiente de resolver, o no admite esa acción."""
+
+    def __init__(self, reference: str, detail: str) -> None:
+        super().__init__(f"El aviso {reference} {detail}")
+
+
+class NoticeStateChanged(DomainError):
+    def __init__(self) -> None:
+        super().__init__(
+            "El aviso o los datos cambiaron desde la vista previa: repite resolve_bank_notice "
+            "sin confirm para ver el estado actual."
+        )
