@@ -5,10 +5,9 @@ compatibility_date = "2026-12-01"
 
 [vars]
 # Nombre público del servicio `notices`, detrás de Cloudflare Access (política de service token)
-NOTICES_URL = "https://avisos.example.com/inbound"
-# Bandeja de respaldo (dirección VERIFICADA en Email Routing): recibe todo correo que el servicio no
-# aceptó con 2xx y la confirmación de reenvío de Gmail. Obligatoria.
-BACKUP_TO = "respaldo@example.com"
+NOTICES_URL = "https://avisos.puropockets.space/inbound"
 
 # Secretos (NO van aquí): wrangler secret put NOTICES_HMAC_SECRET / CF_ACCESS_CLIENT_ID /
-# CF_ACCESS_CLIENT_SECRET
+# CF_ACCESS_CLIENT_SECRET / BACKUP_TO. BACKUP_TO es tu bandeja de respaldo (dirección VERIFICADA en
+# Email Routing): recibe todo correo que el servicio no aceptó con 2xx y la confirmación de reenvío
+# de Gmail. Va como secreto para que tu correo personal no quede en el repositorio.

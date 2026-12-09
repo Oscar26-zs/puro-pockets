@@ -15,6 +15,8 @@
 !migrations/**/*.sql
 # Script del rol de solo lectura del dashboard (Hito 10): sin datos ni contraseñas
 !scripts/create_dashboard_role.sql
+# Script del rol del servicio de avisos (Hito 12): sin datos ni contraseñas
+!scripts/create_notices_role.sql
 backups/
 
 # --- Volúmenes de Postgres ---
