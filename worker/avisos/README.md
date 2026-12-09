@@ -17,10 +17,11 @@ DKIM del banco). El Worker no decide nada ni registra datos del correo.
    npx wrangler secret put NOTICES_HMAC_SECRET      # el mismo valor que en el homelab
    npx wrangler secret put CF_ACCESS_CLIENT_ID
    npx wrangler secret put CF_ACCESS_CLIENT_SECRET
+   npx wrangler secret put BACKUP_TO                # tu bandeja de respaldo verificada
    ```
 
 5. En Email Routing → Destination addresses, verifica tu bandeja de respaldo (p. ej. tu Gmail
-   personal). Ajusta `NOTICES_URL` y `BACKUP_TO` en `wrangler.toml` y despliega:
+   personal). Ajusta `NOTICES_URL` en `wrangler.toml` y despliega:
    `npx wrangler deploy`.
 6. **Email Routing**: una dirección (p. ej. `avisos@<tu-dominio>`) con acción "Send to a Worker" →
    `puro-pockets-avisos`.

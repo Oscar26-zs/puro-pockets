@@ -9,7 +9,7 @@
 // BACKUP_TO (dirección verificada en Email Routing): ningún aviso se pierde en silencio.
 //
 // Secretos (wrangler secret put …): NOTICES_HMAC_SECRET, CF_ACCESS_CLIENT_ID,
-// CF_ACCESS_CLIENT_SECRET. Variables (wrangler.toml): NOTICES_URL y BACKUP_TO.
+// CF_ACCESS_CLIENT_SECRET, BACKUP_TO. Variable (wrangler.toml): NOTICES_URL.
 //
 // Nunca registra montos, comercios, conceptos ni direcciones: solo el estado HTTP.
 
