@@ -509,6 +509,24 @@ def test_cierre_pendiente_en_avisos(auth, clock, mcp):
     assert pending == _tool(mcp, "get_summary")["pending_closure"]
 
 
+def test_avisos_bancarios_pendientes_en_avisos(auth, ledger):
+    """RN-74: los avisos que requieren atención y los posibles salarios salen como avisos."""
+    from puro_pockets.services.bank_notices import PendingNoticeLine, PendingNotices
+
+    alerts = auth.get("/api/summary").json()["alerts"]
+    assert not any(a["kind"] in ("notices_attention", "possible_salary") for a in alerts)
+    ledger.pending_notices = lambda: PendingNotices(
+        attention=2,
+        possible_salary=1,
+        items=[PendingNoticeLine(reference="N-1", status="requiere_atencion", reason=None)],
+    )
+    alerts = auth.get("/api/summary").json()["alerts"]
+    assert any(a["kind"] == "notices_attention" and a["count"] == 2 for a in alerts)
+    assert any(a["kind"] == "possible_salary" and a["count"] == 1 for a in alerts)
+    ledger.pending_notices = lambda: None  # sin permiso sobre bank_notices: sin aviso, sin error
+    assert auth.get("/api/summary").status_code == 200
+
+
 def test_gastos_fijos_pagados_pendientes_y_atrasados(auth):
     fixed = auth.get("/api/fixed").json()
     status = {f["name"]: f["status"] for f in fixed["items"]}

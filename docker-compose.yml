@@ -135,5 +135,43 @@ services:
       db:
         condition: service_healthy
 
+  notices:
+    # Entrada de avisos bancarios (Hito 12, etapa B): POST /inbound desde el Email Worker.
+    # Solo arranca con el perfil "notices" (COMPOSE_PROFILES=tunnel,dashboard,notices). Misma
+    # imagen que el MCP, otro comando. Sin puertos publicados: el túnel de Cloudflare llega a
+    # http://notices:8090 por la red interna, SIEMPRE detrás de Cloudflare Access (service token).
+    # Apagado por defecto: BANK_NOTICES_ENABLED=false → 503 a todo correo.
+    build: .
+    profiles: ["notices"]
+    restart: unless-stopped
+    command: ["python", "-m", "puro_pockets.notices"]
+    environment:
+      # Rol propio pp_notices (scripts/create_notices_role.sql), host "db". Sin respaldo al rol
+      # propietario: si falta o tiene permisos de más, el servicio no arranca.
+      NOTICES_DATABASE_URL: ${NOTICES_DATABASE_URL:-}
+      BANK_NOTICES_ENABLED: ${BANK_NOTICES_ENABLED:-false}
+      NOTICES_HMAC_SECRET: ${NOTICES_HMAC_SECRET:-}
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      NOTICES_CF_ACCESS_AUD: ${NOTICES_CF_ACCESS_AUD:-}
+      NOTICES_HOST: 0.0.0.0
+      NOTICES_PORT: "8090"
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-2}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Costa_Rica}
+      USD_RATE_MIN: ${USD_RATE_MIN:-300}
+      USD_RATE_MAX: ${USD_RATE_MAX:-1000}
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/healthz', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:

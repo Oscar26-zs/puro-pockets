@@ -20,9 +20,10 @@ from puro_pockets.api.readonly import UnsafeDatabaseRole, ensure_read_only
 from puro_pockets.api.session import SessionManager
 from puro_pockets.config import ConfigError
 from puro_pockets.db.engine import check_database
-from puro_pockets.db.ledger_store import SqlLedgerStore
+from puro_pockets.db.notices_store import SqlNoticesStore
 from puro_pockets.domain.auth import LoginRateLimiter
 from puro_pockets.domain.money import RateRange
+from puro_pockets.services.bank_notices import BankNoticeService
 from puro_pockets.services.budget import local_today
 from puro_pockets.services.dashboard import DashboardService
 from puro_pockets.services.ledger import LedgerService
@@ -45,12 +46,30 @@ def read_only_engine(settings: DashboardSettings) -> Engine:
     )
 
 
+def safe_pending(notices: BankNoticeService):
+    """Sin permiso sobre `bank_notices` (script del rol sin re-ejecutar) el resumen sigue
+    funcionando, solo sin el aviso de avisos bancarios."""
+
+    def pending():
+        try:
+            return notices.pending_summary()
+        except Exception as exc:  # noqa: BLE001 - permiso o tabla faltante: no tumba el resumen
+            logger.warning(
+                "Avisos bancarios no disponibles en el dashboard: %s",
+                type(exc).__name__,
+            )
+            return None
+
+    return pending
+
+
 def build_from_settings(settings: DashboardSettings, engine: Engine):
     today = local_today(settings.app_timezone)
-    store = SqlLedgerStore(engine)
-    ledger = LedgerService(
-        store, today=today, rate_range=RateRange(settings.usd_rate_min, settings.usd_rate_max)
-    )
+    store = SqlNoticesStore(engine)
+    rates = RateRange(settings.usd_rate_min, settings.usd_rate_max)
+    ledger = LedgerService(store, today=today, rate_range=rates)
+    # RN-74: los avisos pendientes salen en los avisos del resumen (solo lectura de bank_notices)
+    ledger.pending_notices = safe_pending(BankNoticeService(store, today=today, rate_range=rates))
     return build_app(
         DashboardService(ledger, store, today),
         SessionManager(settings.session_secret, settings.session_ttl),

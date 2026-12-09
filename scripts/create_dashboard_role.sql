@@ -45,7 +45,8 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM puro_dashboard;
 GRANT USAGE ON SCHEMA public TO puro_dashboard;
 
 -- Solo lectura de las tablas de negocio que el dashboard consulta (sin oauth_*, sin
--- idempotency_keys, sin alembic_version)
+-- idempotency_keys, sin alembic_version). bank_notices (Hito 12, RN-74): solo para contar los
+-- avisos pendientes; requiere la migración 0009.
 GRANT SELECT ON
     pockets,
     savings_goals,
@@ -58,7 +59,8 @@ GRANT SELECT ON
     recurring_expense_amounts,
     transfers,
     month_closures,
-    closure_adjustments
+    closure_adjustments,
+    bank_notices
 TO puro_dashboard;
 
 COMMIT;

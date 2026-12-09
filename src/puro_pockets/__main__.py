@@ -10,11 +10,12 @@ from sqlalchemy import Engine
 
 from puro_pockets.config import ConfigError, Settings, load_settings
 from puro_pockets.db.engine import check_database, create_engine_from_settings
-from puro_pockets.db.ledger_store import SqlLedgerStore
+from puro_pockets.db.notices_store import SqlNoticesStore
 from puro_pockets.db.oauth_store import SqlOAuthStore
 from puro_pockets.domain.auth import LoginRateLimiter
 from puro_pockets.domain.money import RateRange
 from puro_pockets.mcp.server import AuthComponents, build_server, run_server
+from puro_pockets.services.bank_notices import BankNoticeService
 from puro_pockets.services.budget import BudgetService, local_today
 from puro_pockets.services.health import HealthService
 from puro_pockets.services.ledger import LedgerService
@@ -89,18 +90,26 @@ def main() -> None:
         partial(check_database, engine), timeout_seconds=settings.db_connect_timeout + 1
     )
     today = local_today(settings.app_timezone)
-    store = SqlLedgerStore(engine)
+    store = SqlNoticesStore(engine)
     budget = BudgetService(store, today=today)
     ledger = LedgerService(
         store, today=today, rate_range=RateRange(settings.usd_rate_min, settings.usd_rate_max)
     )
+    # Avisos bancarios (Hito 12): el BCCR aún no está conectado (etapa B): el USD queda "sin tipo
+    # de cambio" y pasa a "requiere atención" (RN-67)
+    notices = BankNoticeService(
+        store, today=today, rate_range=RateRange(settings.usd_rate_min, settings.usd_rate_max)
+    )
+    ledger.pending_notices = notices.pending_summary
     logger.info(
         "Presupuesto: zona horaria=%s tipo de cambio aceptado=%s..%s colones por dólar",
         settings.app_timezone,
         settings.usd_rate_min,
         settings.usd_rate_max,
     )
-    run_server(build_server(health, build_auth(settings, engine), budget, ledger), settings)
+    run_server(
+        build_server(health, build_auth(settings, engine), budget, ledger, notices), settings
+    )
 
 
 if __name__ == "__main__":

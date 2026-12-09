@@ -38,7 +38,9 @@ MAX_PAGES = 10  # 10 × 10 = el máximo de 100 de list_transactions
 MAX_CATEGORIES = 20
 ALL_ROWS = 2**31 - 1
 
-AlertKind = Literal["close_pending", "overspent", "high_usage", "unassigned"]
+AlertKind = Literal[
+    "close_pending", "overspent", "high_usage", "unassigned", "notices_attention", "possible_salary"
+]
 PocketAlertName = Literal["warning", "danger"]
 
 
@@ -267,6 +269,11 @@ class DashboardService:
         """Avisos del mes (P4). En un mes cerrado la pantalla los reemplaza por el de solo lectura,
         pero la API los entrega igual."""
         alerts = [AlertOut(kind="close_pending", month=p.month) for p in summary.pending_closure]
+        notices = summary.pending_notices
+        if notices is not None and notices.attention:
+            alerts.append(AlertOut(kind="notices_attention", count=notices.attention))
+        if notices is not None and notices.possible_salary:
+            alerts.append(AlertOut(kind="possible_salary", count=notices.possible_salary))
         for line in summary.pockets:
             level = pocket_alert(line.percent_used, line.negative)
             if level is None:

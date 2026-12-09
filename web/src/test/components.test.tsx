@@ -34,6 +34,9 @@ describe("formatos (dashboard.md §9)", () => {
       "1 extra sin asignar · US$ 25,00",
     )
     expect(alertText({ kind: "high_usage", pocket: "Necesidades", percent: 82 })).toBe("Necesidades: uso alto (82 %)")
+    expect(alertText({ kind: "notices_attention", count: 1 })).toBe("1 aviso bancario requiere atención")
+    expect(alertText({ kind: "notices_attention", count: 3 })).toBe("3 avisos bancarios requieren atención")
+    expect(alertText({ kind: "possible_salary", count: 1 })).toBe("1 posible salario por revisar")
   })
 })
 

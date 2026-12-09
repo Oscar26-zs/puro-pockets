@@ -1,0 +1,14 @@
+# Email Worker de avisos bancarios (Hito 12, etapa B). Ver worker/avisos/README.md.
+name = "puro-pockets-avisos"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Nombre público del servicio `notices`, detrás de Cloudflare Access (política de service token)
+NOTICES_URL = "https://avisos.example.com/inbound"
+# Bandeja de respaldo (dirección VERIFICADA en Email Routing): recibe todo correo que el servicio no
+# aceptó con 2xx y la confirmación de reenvío de Gmail. Obligatoria.
+BACKUP_TO = "respaldo@example.com"
+
+# Secretos (NO van aquí): wrangler secret put NOTICES_HMAC_SECRET / CF_ACCESS_CLIENT_ID /
+# CF_ACCESS_CLIENT_SECRET

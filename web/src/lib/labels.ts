@@ -65,11 +65,23 @@ export function alertText(alert: Alert): string {
       const head = `${count} ${plural(count, "extra", "extras")} sin asignar`
       return parts.length ? `${head} · ${parts.join(" + ")}` : head
     }
+    case "notices_attention": {
+      const count = alert.count ?? 0
+      return `${count} ${plural(count, "aviso bancario requiere", "avisos bancarios requieren")} atención`
+    }
+    case "possible_salary": {
+      const count = alert.count ?? 0
+      return `${count} ${plural(count, "posible salario", "posibles salarios")} por revisar`
+    }
   }
 }
 
 export const alertTone = (alert: Alert) =>
-  alert.kind === "overspent" ? "danger" : alert.kind === "high_usage" ? "warning" : "info"
+  alert.kind === "overspent"
+    ? "danger"
+    : alert.kind === "high_usage" || alert.kind === "notices_attention"
+      ? "warning"
+      : "info"
 
 /** Monto de un movimiento con signo (+ si entra, − si sale), dashboard.md §9. */
 export function movementAmount(movement: Movement): string {

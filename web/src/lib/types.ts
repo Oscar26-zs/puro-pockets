@@ -15,7 +15,7 @@ export interface PendingClosure {
 }
 
 export interface Alert {
-  kind: "close_pending" | "overspent" | "high_usage" | "unassigned"
+  kind: "close_pending" | "overspent" | "high_usage" | "unassigned" | "notices_attention" | "possible_salary"
   month?: string | null
   pocket?: string | null
   amount?: number | null

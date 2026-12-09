@@ -763,6 +763,57 @@ una base de desarrollo y un rol de solo lectura creado allí con el mismo script
 «Panel de desarrollo» y `?state=` simulan los estados de carga, vacío, error y mes cerrado; la
 compilación de producción no los incluye.
 
+## Avisos bancarios (Hito 12)
+
+Registro automático de compras de BAC y BN y de SINPE de BAC a partir de los correos de aviso
+(constitución, sección 18, RN-60 a RN-74). Recorrido: filtro de Gmail → Cloudflare Email Routing →
+Email Worker (`worker/avisos/`) → servicio `notices` → Postgres. Solo se registran avisos de una
+cuenta o tarjeta asignada a una bolsa; lo demás queda "requiere atención" y se revisa con Claude.
+
+### 1. Asignar cuentas y tarjetas (con Claude)
+
+`manage_bank_sources` asigna los últimos 4 dígitos de una tarjeta o IBAN a una bolsa;
+`manage_merchant_rules` asigna categoría (y bolsa, opcional) por comercio; `manage_salary_rule`
+marca como "posible salario" los créditos que lo parecen. `list_bank_notices` y
+`resolve_bank_notice` revisan lo pendiente; `get_summary` y el dashboard lo avisan.
+
+### 2. Crear el rol `pp_notices` (una vez, en el homelab, tras migrar a `0009`)
+
+```sh
+docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    < scripts/create_notices_role.sql
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\password pp_notices"'
+```
+
+Vuelve a ejecutar también `scripts/create_dashboard_role.sql`: ahora da `SELECT` sobre
+`bank_notices` para las alertas del dashboard (sin él, el dashboard funciona pero sin esa alerta).
+
+### 3. `.env` del homelab y arranque (apagado)
+
+```sh
+NOTICES_DATABASE_URL=postgresql+psycopg://pp_notices:<contraseña>@db:5432/puro_pockets
+BANK_NOTICES_ENABLED=false
+NOTICES_HMAC_SECRET=<python -c "import secrets; print(secrets.token_urlsafe(48))">
+NOTICES_CF_ACCESS_AUD=<AUD de la aplicación de Access de avisos>
+COMPOSE_PROFILES=tunnel,dashboard,notices
+```
+
+`docker compose up -d --build notices`. El servicio comprueba su rol al arrancar (sale con código 2
+si tiene permisos de más) y, apagado, responde 503 a todo correo.
+
+### 4. Cloudflare y Gmail
+
+Sigue [worker/avisos/README.md](worker/avisos/README.md): nombre público `avisos.<dominio>` →
+`http://notices:8090` con Access (service token), secretos del Worker, bandeja de respaldo
+verificada, regla de Email Routing y un filtro de reenvío **en cada cuenta de Gmail** que recibe
+avisos. Luego `BANK_NOTICES_ENABLED=true` y `docker compose up -d notices`.
+
+### 5. Comprobar
+
+Un aviso real debe aparecer en `list_bank_notices` (registrado o con su motivo). En los registros
+solo verás `Aviso N-n: banco=… tipo=… estado=… motivo=…` y `No auténtico: motivo=… total=n`. Lo que
+el servicio no aceptó llega a la bandeja de respaldo.
+
 ## Estructura
 
 ```text
@@ -772,14 +823,17 @@ src/puro_pockets/
 ├── services/      # casos de uso
 ├── db/            # conexión a la base (SQLAlchemy + psycopg 3)
 ├── mcp/           # servidor MCP y tools
-└── api/           # API de solo lectura del dashboard (FastAPI, Hito 10)
+├── api/           # API de solo lectura del dashboard (FastAPI, Hito 10)
+└── notices/       # entrada de avisos bancarios (FastAPI, Hito 12)
 web/               # frontend del dashboard (React + Vite)
+worker/avisos/     # Email Worker de Cloudflare (Hito 12)
 migrations/        # Alembic
 tests/unit/        # pruebas unitarias
 tests/integration/ # pruebas con los servicios levantados (base temporal pp_test_*)
 tests/synthetic.py # datos sintéticos del invariante de integridad
 scripts/ping.py    # cliente de prueba
 scripts/create_dashboard_role.sql  # rol de solo lectura del dashboard (sin contraseñas)
+scripts/create_notices_role.sql    # rol del servicio de avisos (sin contraseñas)
 ```
 
 ## Actualizar el SDK de MCP

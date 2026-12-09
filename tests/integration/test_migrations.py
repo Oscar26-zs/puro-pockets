@@ -15,7 +15,7 @@ from .conftest import alembic_config
 
 pytestmark = pytest.mark.integration
 
-HEAD = "0008_month_closures"
+HEAD = "0009_bank_notices"
 
 
 def _scalar(url: str, sql: str, **params):
@@ -817,3 +817,67 @@ def test_0008_restricciones_y_disparadores(empty_database):
         "AND contype = 'f'",
     )
     assert rules == [("r",), ("r",)]  # ON DELETE RESTRICT
+
+
+# --- 0009: avisos bancarios (Hito 12) ---
+
+BANK_TABLES = ("bank_sources", "bank_merchant_rules", "bank_salary_rule", "bank_notices")
+
+
+def test_0009_conserva_los_datos_del_hito_anterior(empty_database):
+    url, name = empty_database
+    assert_temp_database(url, name)
+    config = alembic_config(url)
+    command.upgrade(config, "0007_transfers")
+    for sql in HITO8_DATA:
+        _execute(url, sql)
+    command.upgrade(config, "0008_month_closures")
+    tables = ("pockets", "incomes", "expenses", "transfers", "idempotency_keys", "categories")
+    before = {table: _rows(url, f"SELECT * FROM {table} ORDER BY 1, 2") for table in tables}
+    assert before["expenses"]  # hay datos que conservar
+    command.upgrade(config, "head")
+    assert _current_revision(url) == HEAD
+    for table in tables:
+        assert _rows(url, f"SELECT * FROM {table} ORDER BY 1, 2") == before[table], table
+    for table in BANK_TABLES:  # solo agrega tablas, vacías
+        assert _scalar(url, f"SELECT count(*) FROM {table}") == 0
+
+
+def test_0009_downgrade_protegido(empty_database, monkeypatch):
+    url, _ = empty_database
+    config = alembic_config(url)
+    command.upgrade(config, "head")
+    monkeypatch.delenv("ALLOW_DESTRUCTIVE_DOWNGRADE", raising=False)
+    # sin datos no pide la variable
+    command.downgrade(config, "0008_month_closures")
+    command.upgrade(config, "head")
+    _execute(
+        url,
+        "INSERT INTO bank_sources (bank, kind, last4, pocket_id) VALUES ('BAC','card','2620',1)",
+    )
+    with pytest.raises(RuntimeError, match="0009_bank_notices cancelado"):
+        command.downgrade(config, "0008_month_closures")
+    assert _current_revision(url) == HEAD
+    assert _scalar(url, "SELECT count(*) FROM bank_sources") == 1
+
+    monkeypatch.setenv("ALLOW_DESTRUCTIVE_DOWNGRADE", "true")
+    command.downgrade(config, "0008_month_closures")
+    assert _scalar(url, "SELECT to_regclass('public.bank_notices')") is None
+    assert _scalar(url, "SELECT to_regclass('public.bank_sources')") is None
+    command.upgrade(config, "head")
+    assert _current_revision(url) == HEAD
+
+
+def test_0009_downgrade_se_niega_con_un_aviso_o_una_regla(empty_database, monkeypatch):
+    url, _ = empty_database
+    config = alembic_config(url)
+    command.upgrade(config, "head")
+    monkeypatch.delenv("ALLOW_DESTRUCTIVE_DOWNGRADE", raising=False)
+    _execute(
+        url,
+        "INSERT INTO bank_notices (bank, message_hash, raw_sha256, received_at, status, "
+        "attention_reason) VALUES ('BN', repeat('a',64), repeat('b',64), now(), "
+        "'requiere_atencion', 'fuente_desconocida')",
+    )
+    with pytest.raises(RuntimeError, match="0009_bank_notices cancelado"):
+        command.downgrade(config, "0008_month_closures")

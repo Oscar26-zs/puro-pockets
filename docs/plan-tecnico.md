@@ -1,6 +1,6 @@
 # Plan técnico de Puro Pockets
 
-**Versión:** 0.14
+**Versión:** 0.15
 **Fecha:** 2026-12-09
 **Capa:** 2 en la gobernanza de `.specify/memory/constitution.md`. Decide la técnica; si contradice a
 la constitución, gana la constitución y se corrige este documento.
@@ -612,6 +612,15 @@ Banco → Gmail del propietario ──(filtro por remitente)──► avisos@pur
   BN no caduca (por eso RN-62 y RN-72); el reenvío de Gmail debe dejar el cuerpo intacto.
 - **Downgrade protegido:** `0009_bank_notices` aborta si hay avisos, fuentes o reglas, salvo con
   `ALLOW_DESTRUCTIVE_DOWNGRADE=true`.
+- **Implementación (Hito 12, 2026-12-09):** paquete `notices/` (`config.py`, `verify.py`,
+  `role.py`, `app.py`, `__main__.py`), mismo Dockerfile que el MCP con otro comando, puerto 8090.
+  Variables: `NOTICES_DATABASE_URL` (rol `pp_notices` de `scripts/create_notices_role.sql`, sin
+  respaldo a `DATABASE_URL`), `BANK_NOTICES_ENABLED`, `NOTICES_HMAC_SECRET` (≥32 bytes),
+  `CF_ACCESS_TEAM_DOMAIN` y `NOTICES_CF_ACCESS_AUD`. Endpoint `POST /inbound`: 503 apagado, 403 sin
+  Access, 413 > 1 MB, 401 firma, 422 no auténtico, 200 con estado y `N-n`. Una firma DKIM con `l=`
+  no cuenta. Worker en `worker/avisos/` con `BACKUP_TO` como bandeja de respaldo. El dashboard lee
+  `bank_notices` (GRANT SELECT a `puro_dashboard`) para las alertas de RN-74. **Pendiente:** el
+  cliente del BCCR (sin él, todo aviso en USD va a "requiere atención", RN-67).
 
 ---
 
@@ -1139,3 +1148,4 @@ inglés las tablas de los Hitos 4 a 6 (`pockets`, `categories`, `budget_month_al
 | 0.12 | 2026-11-12 | Hito 10: API del dashboard en FastAPI (decisión del propietario; deja de estar [ABIERTO]) y dashboard [DECIDIDO]; sección "Dashboard (Hito 10)" (arquitectura, una sola fuente de cifras, contrato de la API, autenticación con cookie firmada y la contraseña del Hito 3, rol de solo lectura comprobado al arrancar, cabeceras, privacidad, acceso privado, registros); sección 13.3 con las fórmulas [PROPUESTO] de ahorrado, disponible, fecha estimada, alertas y evolución; arquitectura de la sección 16 actualizada; medición de memoria del servicio `dashboard`. Sin cambios de esquema. |
 | 0.13 | 2026-11-12 | Hito 10: el propietario decide publicar el dashboard por el túnel de Cloudflare (`dash.puropockets.space`) detrás de Cloudflare Access; el dashboard verifica el JWT de Access (falla cerrada), rechaza peticiones de Cloudflare sin modo público y usa `CF-Connecting-IP` para el límite de intentos. `pyjwt[crypto]` pasa a dependencia directa. |
 | 0.14 | 2026-12-09 | Enmienda 2.0.0 de la constitución (registro automático desde avisos de BAC y BN): sección "Avisos bancarios (Hito 12)" [PROPUESTO] (recorrido Gmail → Email Routing → Worker → servicio `notices`, verificación DKIM sobre el correo crudo con dominio alineado, lectura por plantilla de cada banco, registro con los mismos casos de uso, tipo de cambio del BCCR, interruptor, registros, pruebas sintéticas y límites); filas del stack; cinco tools nuevas en el catálogo y `pending_notices` en `get_summary`; reglas 12.2.2 y 12.2.5 ampliadas; esquema de `bank_sources`, `bank_merchant_rules`, `bank_salary_rule` y `bank_notices` (migración `0009_bank_notices`); alerta en 13.2; privacidad (15) y arquitectura (16); validaciones y tabla concepto → tabla. Sin código todavía. |
+| 0.15 | 2026-12-09 | Hito 12 implementado en la rama `hito-12-avisos-bancarios`: nota de implementación en "Avisos bancarios" (paquete `notices/`, variables, rol `pp_notices`, códigos HTTP del endpoint, firmas con `l=` descartadas, `BACKUP_TO` del Worker, GRANT de `bank_notices` al dashboard). El cliente del BCCR queda pendiente. |
