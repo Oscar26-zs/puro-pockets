@@ -53,11 +53,32 @@ async function deliver(body, env) {
     },
     body,
   });
+  if (response.status < 200 || response.status >= 300) {
+    // El servicio responde {"detail": "rechazado: <motivo>"} sin datos del correo. Si no es JSON,
+    // la respuesta vino de Cloudflare (Access o el túnel), no del servicio.
+    const type = response.headers.get("content-type") || "";
+    let detail = "respuesta de Cloudflare (no llegó al servicio)";
+    if (type.includes("application/json")) {
+      try {
+        detail = String((await response.json()).detail || "").slice(0, 80);
+      } catch {
+        detail = "JSON ilegible";
+      }
+    }
+    console.log(`Motivo: ${detail}`);
+  }
   return response.status;
 }
 
+const REQUIRED = ["NOTICES_URL", "NOTICES_HMAC_SECRET", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET", "BACKUP_TO"];
+
 export default {
   async email(message, env) {
+    // Solo los NOMBRES de lo que falta, nunca valores
+    const missing = REQUIRED.filter((name) => !env[name]);
+    if (missing.length) {
+      throw new Error(`Faltan secretos o variables del Worker: ${missing.join(", ")}`);
+    }
     if ((message.from || "").toLowerCase() === GMAIL_FORWARDING) {
       await message.forward(env.BACKUP_TO);
       return;

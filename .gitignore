@@ -46,3 +46,6 @@ node_modules/
 Thumbs.db
 desktop.ini
 .idea/
+
+# Caché local de wrangler (Worker de avisos)
+.wrangler/
