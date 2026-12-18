@@ -17,6 +17,8 @@
 !scripts/create_dashboard_role.sql
 # Script del rol del servicio de avisos (Hito 12): sin datos ni contraseñas
 !scripts/create_notices_role.sql
+# Script del rol del servicio de notificaciones (notifier): sin datos ni contraseñas
+!scripts/create_notifier_role.sql
 backups/
 
 # --- Volúmenes de Postgres ---
