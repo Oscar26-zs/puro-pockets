@@ -67,6 +67,17 @@ if (!exists("manifest.webmanifest")) {
   }
   if (manifest.display !== "standalone") problems.push("manifest: display debe ser standalone")
 }
+
+// Service worker: solo notificaciones. Nunca intercepta peticiones ni guarda nada en caché
+if (!exists("sw.js")) {
+  problems.push("falta sw.js (notificaciones)")
+} else {
+  const sw = readFileSync(join(dist, "sw.js"), "utf8")
+  for (const needle of ['"fetch"', "'fetch'", "caches.", "importScripts", "localStorage", "indexedDB"]) {
+    if (sw.includes(needle)) problems.push(`sw.js: no debe usar ${needle} (solo notificaciones, sin caché)`)
+  }
+  if (!sw.includes('"push"')) problems.push("sw.js: falta el manejador de push")
+}
 if (problems.length) {
   console.error(problems.join("\n"))
   process.exit(1)

@@ -1,8 +1,9 @@
 -- Rol de SOLO LECTURA para el dashboard de Puro Pockets (Hito 10).
 --
 -- Crea (o deja al día) el rol `puro_dashboard`: puede conectarse y leer las tablas de negocio que
--- el dashboard muestra. No puede escribir, no puede crear objetos y NO puede leer las tablas
--- oauth_* (tokens y clientes del MCP), idempotency_keys (respuestas guardadas) ni alembic_version.
+-- el dashboard muestra. No puede escribir (única excepción: `push_subscriptions`, los celulares
+-- suscritos a las notificaciones), no puede crear objetos y NO puede leer las tablas oauth_*
+-- (tokens y clientes del MCP), idempotency_keys (respuestas guardadas) ni alembic_version.
 -- La API del dashboard comprueba todo esto al arrancar y se niega a servir si el rol tiene más.
 --
 -- Este archivo NO contiene contraseñas. Después de ejecutarlo, fija la del rol tú mismo:
@@ -62,5 +63,16 @@ GRANT SELECT ON
     closure_adjustments,
     bank_notices
 TO puro_dashboard;
+
+-- Notificaciones al celular (migración 0010): guardar y borrar la suscripción de cada celular.
+-- Sin datos de dinero; sin secuencias (la clave es el SHA-256 de la dirección). Las transacciones
+-- siguen siendo de solo lectura por defecto: el dashboard abre READ WRITE solo para esto.
+DO $$
+BEGIN
+    IF to_regclass('public.push_subscriptions') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON push_subscriptions TO puro_dashboard;
+    END IF;
+END
+$$;
 
 COMMIT;

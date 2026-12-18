@@ -1,5 +1,5 @@
 // Tema claro, oscuro o del sistema. Es lo ÚNICO que se guarda en el navegador (localStorage).
-import type { ThemeMode } from "./types"
+import type { Screen, ThemeMode } from "./types"
 
 export const THEME_KEY = "pp-theme"
 
@@ -36,6 +36,15 @@ export function applyTheme(theme: ThemeMode, root: HTMLElement = document.docume
   root.ownerDocument
     .querySelector('meta[name="theme-color"]')
     ?.setAttribute("content", dark ? THEME_COLORS.dark : THEME_COLORS.light)
+}
+
+/** Pantalla pedida por una notificación (/#movimientos, /#bolsas). El # se borra enseguida:
+ * en la URL solo queda el mes. */
+export function screenFromHash(): Screen {
+  const hash = window.location.hash
+  if (!hash) return "Resumen"
+  window.history.replaceState(null, "", window.location.pathname + window.location.search)
+  return hash === "#movimientos" ? "Movimientos" : hash === "#bolsas" ? "Bolsas" : "Resumen"
 }
 
 /** Mes AAAA-MM de la URL (?month=). Es el único dato que va en la URL. */

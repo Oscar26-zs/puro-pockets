@@ -1,6 +1,6 @@
 # Plan técnico de Puro Pockets
 
-**Versión:** 0.16
+**Versión:** 0.17
 **Fecha:** 2026-12-18
 **Capa:** 2 en la gobernanza de `.specify/memory/constitution.md`. Decide la técnica; si contradice a
 la constitución, gana la constitución y se corrige este documento.
@@ -514,9 +514,9 @@ reglas).
   frontend: `web/public/manifest.webmanifest` (`display: standalone`, íconos de 192 y 512 px y uno
   `maskable`), `apple-touch-icon.png` y las etiquetas de iOS en `web/index.html`; el enlace al
   manifiesto lleva `crossorigin="use-credentials"` porque detrás de Access solo llega con su
-  cookie. `theme-color` sigue al tema elegido. **Sin service worker** (desde Chrome 108 en
-  Android ya no hace falta para instalar desde el menú): nada queda en caché y se respeta
-  `no-store`. La API no cambia (mismo origen, mismas cabeceras, sin
+  cookie. `theme-color` sigue al tema elegido. No necesita service worker para instalarse (desde
+  Chrome 108 en Android); el que se agregó después (`sw.js`, ver "Notificaciones al celular") es
+  solo para notificaciones: no intercepta peticiones ni usa caché, y se respeta `no-store`. La API no cambia (mismo origen, mismas cabeceras, sin
   CORS; el manifiesto y los íconos también quedan detrás de Access). `check-bundle.mjs` falla si
   faltan el manifiesto o sus íconos; `web/scripts/generate-icons.mjs` los regenera a mano.
 - **Acceso [DECIDIDO por el propietario, 2026-11-12]:** dos caminos.
@@ -537,11 +537,45 @@ reglas).
 - **Registros:** una línea por petición (método, ruta sin consulta, estado, duración); sin registro
   de acceso de uvicorn; errores internos solo con el tipo. Nunca montos, notas, descripciones,
   nombres de metas ni la consulta.
+- **Excepción de escritura [DECIDIDO por el propietario, 2026-12-18]:** para las notificaciones, el
+  rol `puro_dashboard` puede escribir **solo** en `push_subscriptions` (sin datos de dinero) y la
+  API tiene tres `POST` en `/api/push/*` (sesión, mismo origen y JSON obligatorios). Las
+  transacciones siguen siendo de solo lectura por defecto: la escritura abre `READ WRITE` explícito.
+  Detalle en "Notificaciones al celular".
 - **Compilación en el homelab [PROPUESTO]:** la imagen se construye en el homelab; si la etapa de
   Node no cabe en sus 4 GB, se construye en la PC y se copia (`docker save | ssh … docker load`).
 - **Pruebas:** en el CI, `pytest -m "not integration"` (API y dominio) y el job `web` (eslint, tsc,
   vitest, compilación); en el equipo de desarrollo, la integración contra Postgres (rol de solo
   lectura) y Playwright + axe (320 a 1920 px, 44 px, claro y oscuro) [PROPUESTO].
+
+### Notificaciones al celular [DECIDIDO por el propietario, 2026-12-18]
+
+Detalle, criterios y autorrevisión en `specs/013-notificaciones/spec.md`. Web Push estándar en la
+PWA instalada (Android con Chrome; iPhone e iPad instalados, iOS 16.4+). No registra ni mueve
+dinero: solo avisa.
+
+- **Recorrido:** disparadores `AFTER INSERT` en `expenses`, `incomes`, `transfers` y `bank_notices`
+  → `notification_outbox` (misma transacción; función SECURITY DEFINER, así `pp_notices` no
+  necesita permisos nuevos) → servicio `notifier` → servicio de push del navegador (Google, Apple)
+  → `web/public/sw.js` muestra la notificación.
+- **Esquema (migración `0010_notifications`):** `push_subscriptions` (clave = SHA-256 de la
+  dirección; claves públicas del celular) y `notification_outbox` (tipo, referencia, estado,
+  intentos; sin montos ni textos). Downgrade protegido si hay suscripciones; la bandeja no se
+  protege (historial operativo).
+- **Qué se anuncia:** gasto o ingreso registrado por un aviso bancario, aviso por revisar o
+  posible salario, bolsa en negativo (RN-38) y cierre pendiente (RN-49; uno por mes). Lo
+  registrado con Claude, solo con `NOTIFY_MANUAL_MOVEMENTS=true` [PROPUESTO: apagado]. Texto
+  discreto por defecto (`NOTIFY_SHOW_AMOUNTS=false` [PROPUESTO]).
+- **Seguridad:** mensaje cifrado de punta a punta (RFC 8291, `http-ece`) y firmado con VAPID
+  (RFC 8292, `pyjwt`); solo direcciones HTTPS de servicios de push conocidos (evita SSRF);
+  máximo 10 celulares; suscribir exige Access y sesión. Clave privada VAPID solo en el `notifier`.
+- **Rol `puro_notifier`** (`scripts/create_notifier_role.sql`): SELECT de las tablas de negocio
+  (como el dashboard), INSERT/UPDATE en la bandeja, UPDATE/DELETE en las suscripciones; comprobado
+  al arrancar (`notifier/role.py`, sobre `api/readonly.role_problems` con excepciones).
+- **Servicio:** `python -m puro_pockets.notifier`, perfil `notifier` de Compose, sin puertos; ciclo
+  cada `NOTIFIER_POLL_SECONDS` (5 s); salud por archivo de latido. Reintentos hasta 10 si todos
+  los envíos fallan temporalmente; 404/410 borra la suscripción.
+- **Registros:** id de evento, tipo y estado; nunca montos, comercios, textos ni direcciones.
 
 ### Avisos bancarios [PROPUESTO] (Hito 12)
 
@@ -744,7 +778,7 @@ Evolución             = 6 meses que terminan en M: ingresos, gastado y ahorrado
 
 ## 15. Requerimientos no funcionales
 
-- **Privacidad:** Los datos se almacenan en el servidor del propietario. Al usar Claude mediante MCP, la información consultada y registrada transita por Cloudflare y Anthropic, y el propietario acepta ese tránsito. Los avisos bancarios transitan además por el Gmail del propietario y por Cloudflare Email Routing (que no guarda correos); el servidor no guarda el correo completo (RN-73). Las tools devuelven solo la información necesaria para cada consulta (minimización).
+- **Privacidad:** Los datos se almacenan en el servidor del propietario. Al usar Claude mediante MCP, la información consultada y registrada transita por Cloudflare y Anthropic, y el propietario acepta ese tránsito. Los avisos bancarios transitan además por el Gmail del propietario y por Cloudflare Email Routing (que no guarda correos); el servidor no guarda el correo completo (RN-73). Las notificaciones al celular pasan por el servicio de push del navegador (Google o Apple), cifradas de punta a punta: solo ven que llegó un mensaje. Las tools devuelven solo la información necesaria para cada consulta (minimización).
 - **Autenticación:** el endpoint del MCP y el dashboard requieren token o login, aunque sea uso personal.
 - **Respaldo:** copia automática y periódica de la base de datos.
 - **Simplicidad de uso:** registrar un gasto debe tomar una sola frase a Claude.
@@ -1162,3 +1196,4 @@ inglés las tablas de los Hitos 4 a 6 (`pockets`, `categories`, `budget_month_al
 | 0.14 | 2026-12-09 | Enmienda 2.0.0 de la constitución (registro automático desde avisos de BAC y BN): sección "Avisos bancarios (Hito 12)" [PROPUESTO] (recorrido Gmail → Email Routing → Worker → servicio `notices`, verificación DKIM sobre el correo crudo con dominio alineado, lectura por plantilla de cada banco, registro con los mismos casos de uso, tipo de cambio del BCCR, interruptor, registros, pruebas sintéticas y límites); filas del stack; cinco tools nuevas en el catálogo y `pending_notices` en `get_summary`; reglas 12.2.2 y 12.2.5 ampliadas; esquema de `bank_sources`, `bank_merchant_rules`, `bank_salary_rule` y `bank_notices` (migración `0009_bank_notices`); alerta en 13.2; privacidad (15) y arquitectura (16); validaciones y tabla concepto → tabla. Sin código todavía. |
 | 0.15 | 2026-12-09 | Hito 12 implementado en la rama `hito-12-avisos-bancarios`: nota de implementación en "Avisos bancarios" (paquete `notices/`, variables, rol `pp_notices`, códigos HTTP del endpoint, firmas con `l=` descartadas, `BACKUP_TO` del Worker, GRANT de `bank_notices` al dashboard). El cliente del BCCR queda pendiente. |
 | 0.16 | 2026-12-18 | Dashboard instalable en el celular como PWA (decisión del propietario): manifiesto, íconos y etiquetas de iOS, sin service worker ni cambios en la API (sección "Dashboard"). Se descartó Capacitor: empaquetar la web en un APK exige otro origen, CORS y otra autenticación frente a Access. |
+| 0.17 | 2026-12-18 | Notificaciones al celular con Web Push (decisión del propietario): sección nueva, migración `0010_notifications`, servicio y rol `notifier`, excepción de escritura del dashboard sobre `push_subscriptions` y tránsito por Google/Apple en la privacidad. Dos valores [PROPUESTO] (texto discreto, sin registros manuales). |

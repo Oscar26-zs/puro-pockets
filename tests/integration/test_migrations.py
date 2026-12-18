@@ -15,7 +15,7 @@ from .conftest import alembic_config
 
 pytestmark = pytest.mark.integration
 
-HEAD = "0009_bank_notices"
+HEAD = "0010_notifications"
 
 
 def _scalar(url: str, sql: str, **params):
@@ -881,3 +881,65 @@ def test_0009_downgrade_se_niega_con_un_aviso_o_una_regla(empty_database, monkey
     )
     with pytest.raises(RuntimeError, match="0009_bank_notices cancelado"):
         command.downgrade(config, "0008_month_closures")
+
+
+# --- 0010: notificaciones al celular ---
+
+
+def test_0010_conserva_los_datos_y_solo_agrega(empty_database):
+    url, name = empty_database
+    assert_temp_database(url, name)
+    config = alembic_config(url)
+    command.upgrade(config, "0007_transfers")
+    for sql in HITO8_DATA:
+        _execute(url, sql)
+    command.upgrade(config, "0009_bank_notices")
+    tables = ("pockets", "incomes", "expenses", "transfers", "idempotency_keys", "categories")
+    before = {table: _rows(url, f"SELECT * FROM {table} ORDER BY 1, 2") for table in tables}
+    command.upgrade(config, "head")
+    assert _current_revision(url) == HEAD
+    for table in tables:
+        assert _rows(url, f"SELECT * FROM {table} ORDER BY 1, 2") == before[table], table
+    # los registros viejos no generan eventos: solo los nuevos
+    assert _scalar(url, "SELECT count(*) FROM notification_outbox") == 0
+    assert _scalar(url, "SELECT count(*) FROM push_subscriptions") == 0
+
+
+def test_0010_downgrade_protegido_por_las_suscripciones(empty_database, monkeypatch):
+    url, _ = empty_database
+    config = alembic_config(url)
+    command.upgrade(config, "head")
+    monkeypatch.delenv("ALLOW_DESTRUCTIVE_DOWNGRADE", raising=False)
+    # la bandeja no protege: es historial operativo sin montos
+    _execute(
+        url, "INSERT INTO notification_outbox (kind, dedupe_key) VALUES ('closure_pending', 'c')"
+    )
+    command.downgrade(config, "0009_bank_notices")
+    assert _scalar(url, "SELECT to_regclass('public.notification_outbox')") is None
+    command.upgrade(config, "head")
+    _execute(
+        url,
+        "INSERT INTO push_subscriptions (endpoint_sha256, endpoint, p256dh, auth) VALUES "
+        "(repeat('a',64), 'https://fcm.googleapis.com/x', repeat('B',87), repeat('A',22))",
+    )
+    with pytest.raises(RuntimeError, match="0010_notifications cancelado"):
+        command.downgrade(config, "0009_bank_notices")
+    assert _current_revision(url) == HEAD
+    monkeypatch.setenv("ALLOW_DESTRUCTIVE_DOWNGRADE", "true")
+    command.downgrade(config, "0009_bank_notices")
+    assert _scalar(url, "SELECT to_regproc('pp_notification_outbox')") is None
+    command.upgrade(config, "head")
+    assert _current_revision(url) == HEAD
+
+
+def test_0010_la_bandeja_rechaza_datos_invalidos(empty_database):
+    url, _ = empty_database
+    command.upgrade(alembic_config(url), "head")
+    for sql in (
+        "INSERT INTO notification_outbox (kind, ref_id) VALUES ('otro', 1)",
+        "INSERT INTO notification_outbox (kind) VALUES ('expense')",  # sin ref_id
+        "INSERT INTO push_subscriptions (endpoint_sha256, endpoint, p256dh, auth) VALUES "
+        "(repeat('a',64), 'http://inseguro/x', repeat('B',87), repeat('A',22))",
+    ):
+        with pytest.raises(IntegrityError):
+            _execute(url, sql)

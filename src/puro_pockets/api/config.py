@@ -1,7 +1,8 @@
 """Configuración del dashboard (Hito 10) a partir de variables de entorno.
 
 Variables propias `DASHBOARD_*` más las compartidas con el MCP (`OWNER_PASSWORD_HASH`,
-`APP_TIMEZONE`, `USD_RATE_MIN`, `USD_RATE_MAX`). `DASHBOARD_DATABASE_URL` es obligatoria y
+`APP_TIMEZONE`, `USD_RATE_MIN`, `USD_RATE_MAX`) y, opcional, `PUSH_VAPID_PUBLIC_KEY` (sin ella no se
+ofrecen las notificaciones al celular). `DASHBOARD_DATABASE_URL` es obligatoria y
 **no** cae a `DATABASE_URL`: el dashboard nunca usa el rol propietario. Los mensajes nunca incluyen
 valores.
 """
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from puro_pockets.config import ConfigError, _bool, _int, _rate_range, _required, _timezone
+from puro_pockets.domain.notifications import b64url_decode, b64url_encode
 
 MIN_SECRET_BYTES = 32
 SESSION_TTL_SECONDS = 12 * 3600
@@ -39,6 +41,24 @@ class DashboardSettings:
     public_hostname: str | None = None
     access_team_domain: str | None = None
     access_audience: str | None = None
+    # Notificaciones al celular: clave pública VAPID (la misma del servicio notifier)
+    push_public_key: str | None = None
+
+
+def _push_public_key(env: Mapping[str, str]) -> str | None:
+    value = env.get("PUSH_VAPID_PUBLIC_KEY", "").strip().rstrip("=")
+    if not value:
+        return None
+    try:
+        raw = b64url_decode(value)
+    except ValueError:
+        raw = b""
+    if len(raw) != 65 or raw[0] != 0x04 or b64url_encode(raw) != value:
+        raise ConfigError(
+            "PUSH_VAPID_PUBLIC_KEY no es una clave pública P-256 en base64url "
+            "(genérala con scripts/generate_vapid_keys.py)."
+        )
+    return value
 
 
 def _secret(env: Mapping[str, str]) -> bytes:
@@ -109,4 +129,5 @@ def load_dashboard_settings(env: Mapping[str, str] | None = None) -> DashboardSe
         public_hostname=public_hostname,
         access_team_domain=team_domain,
         access_audience=audience,
+        push_public_key=_push_public_key(env),
     )

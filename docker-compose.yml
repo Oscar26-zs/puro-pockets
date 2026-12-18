@@ -115,6 +115,8 @@ services:
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       # La misma contraseña del propietario (hash argon2 del Hito 3)
       OWNER_PASSWORD_HASH: ${OWNER_PASSWORD_HASH:-}
+      # Notificaciones al celular: solo la clave PÚBLICA (vacía → no se ofrecen)
+      PUSH_VAPID_PUBLIC_KEY: ${PUSH_VAPID_PUBLIC_KEY:-}
       DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-2}
       APP_TIMEZONE: ${APP_TIMEZONE:-America/Costa_Rica}
       USD_RATE_MIN: ${USD_RATE_MIN:-300}
@@ -168,6 +170,45 @@ services:
       interval: 30s
       timeout: 10s
       start_period: 15s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+
+  notifier:
+    # Notificaciones al celular (Web Push): lee la bandeja de salida (notification_outbox) que
+    # llenan los disparadores de la base y envía a los celulares suscritos desde el dashboard.
+    # Solo arranca con el perfil "notifier" (COMPOSE_PROFILES=tunnel,dashboard,notices,notifier).
+    # Misma imagen que el MCP, otro comando. Sin puertos: solo sale hacia Google y Apple.
+    build: .
+    profiles: ["notifier"]
+    restart: unless-stopped
+    command: ["python", "-m", "puro_pockets.notifier"]
+    environment:
+      # Rol propio puro_notifier (scripts/create_notifier_role.sql), host "db". Sin respaldo al rol
+      # propietario: si falta o tiene permisos de más, el servicio no arranca.
+      NOTIFIER_DATABASE_URL: ${NOTIFIER_DATABASE_URL:-}
+      PUSH_VAPID_PUBLIC_KEY: ${PUSH_VAPID_PUBLIC_KEY:-}
+      PUSH_VAPID_PRIVATE_KEY: ${PUSH_VAPID_PRIVATE_KEY:-}
+      PUSH_VAPID_SUBJECT: ${PUSH_VAPID_SUBJECT:-}
+      DASHBOARD_PUBLIC_HOSTNAME: ${DASHBOARD_PUBLIC_HOSTNAME:-}
+      NOTIFY_SHOW_AMOUNTS: ${NOTIFY_SHOW_AMOUNTS:-false}
+      NOTIFY_MANUAL_MOVEMENTS: ${NOTIFY_MANUAL_MOVEMENTS:-false}
+      NOTIFIER_HEARTBEAT_FILE: /tmp/notifier-heartbeat
+      DB_CONNECT_TIMEOUT: ${DB_CONNECT_TIMEOUT:-2}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/Costa_Rica}
+      USD_RATE_MIN: ${USD_RATE_MIN:-300}
+      USD_RATE_MAX: ${USD_RATE_MAX:-1000}
+    healthcheck:
+      # Sano = el ciclo tocó el archivo de latido en los últimos 2 minutos
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import os, time, sys; sys.exit(0 if time.time() - os.path.getmtime('/tmp/notifier-heartbeat') < 120 else 1)"
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
       retries: 3
     depends_on:
       db:
