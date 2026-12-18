@@ -223,6 +223,27 @@ describe("selector de tema", () => {
     expect(readTheme()).toBe("dark")
     expect(Object.keys(window.localStorage)).toEqual([THEME_KEY])
   })
+
+  it("la barra de estado de la app instalada sigue al tema", () => {
+    const meta = document.createElement("meta")
+    meta.name = "theme-color"
+    meta.content = "#ffffff"
+    document.head.append(meta)
+    try {
+      applyTheme("dark")
+      expect(meta.content).toBe("#0a0a0a")
+      applyTheme("light")
+      expect(meta.content).toBe("#ffffff")
+    } finally {
+      meta.remove()
+    }
+  })
+
+  it("sin la etiqueta theme-color, el tema se aplica igual", () => {
+    expect(document.querySelector('meta[name="theme-color"]')).toBeNull()
+    expect(() => applyTheme("dark")).not.toThrow()
+    expect(document.documentElement).toHaveClass("dark")
+  })
 })
 
 describe("aplicación con la API simulada", () => {

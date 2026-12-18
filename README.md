@@ -738,6 +738,26 @@ Para quitar la publicación: borra el nombre público del túnel y vacía las tr
 Entra con la contraseña del propietario. La sesión dura 12 horas; «Salir» la cierra. Tras 5
 contraseñas incorrectas desde la misma IP, el inicio de sesión se bloquea 15 minutos.
 
+### 7. Instalarlo en el celular (Android y iPhone)
+
+El dashboard es una **app web instalable (PWA)**: queda con su ícono en la pantalla de inicio y se
+abre en pantalla completa, sin barra del navegador. Es la misma página de
+`dash.puropockets.space`, con las mismas capas (Access y contraseña); no es una app de tienda, no
+guarda datos en el teléfono y necesita internet. Requiere el paso 6 (entrar desde cualquier lugar).
+
+- **Android (Chrome):** abre `https://dash.puropockets.space`, pasa Access y tu contraseña →
+  menú ⋮ → **Instalar app** (o *Agregar a pantalla de inicio* → *Instalar*). Aparece «Pockets».
+- **iPhone o iPad (Safari, iOS 16.4 o más reciente):** abre la misma dirección **en Safari**, pasa
+  Access y tu contraseña → botón **Compartir** (cuadro con flecha) → **Agregar a pantalla de
+  inicio** → *Agregar* (si aparece «Abrir como app web», déjalo activado). Se abre sin barra.
+  La app instalada guarda sus cookies aparte de Safari: la primera vez vuelves a pasar Access y tu
+  contraseña dentro de ella.
+
+Cada vez que vence una capa se vuelve a pedir: Access según la duración de su sesión (24 h, paso 3;
+se cambia en la aplicación de Access → *Session duration*) y la contraseña cada 12 horas. Al
+actualizar el dashboard no hay que reinstalar: la app carga siempre la versión del servidor. Los
+íconos salen de `web/public/` (`node scripts/generate-icons.mjs` los regenera si cambia el logo).
+
 ### Privacidad y seguridad
 
 - El navegador guarda solo tu preferencia de tema; ningún dato financiero queda en el

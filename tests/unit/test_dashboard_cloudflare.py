@@ -84,7 +84,20 @@ def _jwt_headers(value=None):
 # --- Por Cloudflare: sin token válido no se pasa ---
 
 
-@pytest.mark.parametrize("path", ["/", "/healthz", "/api/summary", "/api/session", "/assets/x.js"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/healthz",
+        "/api/summary",
+        "/api/session",
+        "/assets/x.js",
+        # App instalable: el manifiesto y los íconos también quedan detrás de Access
+        "/manifest.webmanifest",
+        "/icon-192.png",
+        "/apple-touch-icon.png",
+    ],
+)
 def test_sin_token_de_access_403_en_todo(public, path):
     response = public.get(path)
     assert response.status_code == 403

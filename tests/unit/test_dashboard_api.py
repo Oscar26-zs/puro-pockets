@@ -613,6 +613,26 @@ def test_frontend_compilado_y_rutas_de_la_spa(store, ledger, clock, tmp_path):
         assert client.get("/api/no-existe").status_code == 404
 
 
+def test_app_instalable_manifiesto_e_iconos(store, ledger, clock, tmp_path):
+    """PWA: el manifiesto llega con su tipo y las cabeceras de seguridad; los íconos, como PNG."""
+    (tmp_path / "index.html").write_text("<!doctype html><title>Puro Pockets</title>")
+    manifest_text = '{"name": "Puro Pockets", "display": "standalone"}'
+    (tmp_path / "manifest.webmanifest").write_text(manifest_text)
+    (tmp_path / "icon-192.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    with _dashboard(store, ledger, clock, static_dir=tmp_path) as client:
+        manifest = client.get("/manifest.webmanifest")
+        assert manifest.status_code == 200
+        assert manifest.headers["content-type"].startswith("application/manifest+json")
+        assert manifest.json()["display"] == "standalone"
+        assert manifest.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
+        assert manifest.headers["x-content-type-options"] == "nosniff"
+        assert "access-control-allow-origin" not in manifest.headers
+        icon = client.get("/icon-192.png")
+        assert icon.status_code == 200 and icon.headers["content-type"] == "image/png"
+        # Un ícono inexistente cae al index (SPA): check-bundle.mjs verifica que todos existan
+        assert client.get("/icon-999.png").headers["content-type"].startswith("text/html")
+
+
 @pytest.mark.parametrize("path", ["/", "/api", "/api/summary", "/api/session", "/index.html"])
 def test_el_mcp_no_sirve_rutas_del_dashboard(path):
     settings = Settings(

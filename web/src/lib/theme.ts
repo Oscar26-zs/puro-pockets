@@ -24,12 +24,18 @@ export function systemPrefersDark(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches
 }
 
-/** Aplica las clases `light` y `dark` al elemento raíz (dashboard.md §3). */
+/** Color de la barra de estado del celular en la app instalada: el `--background` de cada tema. */
+export const THEME_COLORS = { light: "#ffffff", dark: "#0a0a0a" } as const
+
+/** Aplica las clases `light` y `dark` al elemento raíz (dashboard.md §3) y el color de la barra de estado. */
 export function applyTheme(theme: ThemeMode, root: HTMLElement = document.documentElement): void {
   const dark = theme === "dark" || (theme === "system" && systemPrefersDark())
   root.classList.toggle("light", theme === "light")
   root.classList.toggle("dark", dark)
   root.style.colorScheme = dark ? "dark" : "light"
+  root.ownerDocument
+    .querySelector('meta[name="theme-color"]')
+    ?.setAttribute("content", dark ? THEME_COLORS.dark : THEME_COLORS.light)
 }
 
 /** Mes AAAA-MM de la URL (?month=). Es el único dato que va en la URL. */
