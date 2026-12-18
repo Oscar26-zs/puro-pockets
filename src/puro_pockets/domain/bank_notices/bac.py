@@ -31,6 +31,9 @@ _SINPE_WHEN = re.compile(
 )
 _SINPE_CONCEPT = re.compile(r"por concepto de\s+(.*?)\s*D[ií]a y hora", re.I)
 _CARD = re.compile(r"\b(MASTER(?:CARD)?|VISA|AMEX)\b[\s:]*\**\s*(\d{4})\b", re.I)
+# Formato real (2026-12-16): "MASTER:" sola y el número enmascarado en la línea siguiente
+_CARD_LABEL = re.compile(r"^(MASTER(?:CARD)?|VISA|AMEX)\s*:?$", re.I)
+_CARD_NUMBER = re.compile(r"^\**\s*(\d{4})$")
 _AMOUNT = re.compile(r"(CRC|USD)\s*([0-9][0-9.,]*)", re.I)
 _WHEN = re.compile(
     r"([A-Za-zñÑ]{3,10})\.?\s+(\d{1,2}),?\s+(\d{4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?"
@@ -94,11 +97,11 @@ def _purchase(lines: list[str]) -> ParsedNotice | None:
         return None
     if "compra" not in fold(kind):
         return None  # retiros, avances y demás no están en RN-60
-    card = next((m for line in lines if (m := _CARD.search(line))), None)
+    last4 = _card_last4(lines)
     amount = _AMOUNT.search(amount_text)
     moment_match = _WHEN.search(when)
     month = month_number(moment_match.group(1)) if moment_match else None
-    if not (card and amount and moment_match and month):
+    if not (last4 and amount and moment_match and month):
         return None
     currency = Currency(amount.group(1).upper())
     number = decimal_text(amount.group(2), decimal_comma=False)
@@ -117,8 +120,22 @@ def _purchase(lines: list[str]) -> ParsedNotice | None:
         occurred_at=moment,
         currency=currency,
         amount=minor,
-        last4=card.group(2),
+        last4=last4,
         merchant=clip(merchant),
         authorization=auth.strip(),
         reference=reference or None,
     )
+
+
+def _card_last4(lines: list[str]) -> str | None:
+    """Últimos 4 de la tarjeta: "MASTER ****2620" en una línea, o "MASTER:" y en la línea
+    siguiente "************2620" (formato real de los avisos de compra)."""
+    for i, line in enumerate(lines):
+        if _CARD_LABEL.match(line.strip()) and i + 1 < len(lines):
+            number = _CARD_NUMBER.match(lines[i + 1].strip())
+            if number:
+                return number.group(1)
+        found = _CARD.search(line)
+        if found:
+            return found.group(2)
+    return None

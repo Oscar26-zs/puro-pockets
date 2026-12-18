@@ -9,6 +9,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime
 
 BAC_FROM = "BAC - SINPE <notificaciones@baccredomatic.cr>"
+BAC_PURCHASE_FROM = "BAC Credomatic <notificacionbac@baccredomatic.cr>"
 BN_FROM = "BN Contacto Digital <bncontacto@bncr.fi.cr>"
 
 
@@ -70,24 +71,33 @@ def bac_purchase(
     card: str = "MASTER ****2620",
     authorization: str = "123456",
     reference: str = "987654321",
-    kind: str = "Compra",
+    kind: str = "COMPRA",
     amount: str = "CRC 1,200.00",
     message_id: str = "bac-compra-1",
+    sender: str = BAC_PURCHASE_FROM,
 ) -> bytes:
-    rows = "".join(
-        f"<tr><td>{label}</td><td>{value}</td></tr>"
-        for label, value in (
-            ("Comercio", merchant),
-            ("Fecha", when),
-            ("Tarjeta", card),
-            ("Autorización", authorization),
-            ("Referencia", reference),
-            ("Tipo de Transacción", kind),
-            ("Monto", amount),
-        )
+    """Formato real visto el 2026-12-16: cada etiqueta en su celda y el valor en la siguiente; la
+    tarjeta como "MASTER:" y "************2620" (usa `card="MASTER:|************2620"`)."""
+    card_label, _, card_value = card.partition("|")
+    rows = [
+        ("Comercio:", merchant),
+        ("Ciudad y país:", "CIUDAD, Costa Rica"),
+        ("Fecha:", when),
+        (card_label, card_value) if card_value else (card, ""),
+        ("Autorización:", authorization),
+        ("Referencia:", reference),
+        ("Tipo de Transacción:", kind),
+        ("Monto:", amount),
+    ]
+    body = "".join(f"<tr><td>{label}</td></tr><tr><td>{value}</td></tr>" for label, value in rows)
+    msg = _message(sender, "Notificación de transacción", message_id, sent_at)
+    msg.set_content(
+        _html(
+            "<tr><td>Hola TITULAR DE PRUEBA</td></tr>"
+            "<tr><td>A continuación le detallamos la transacción realizada:</td></tr>" + body
+        ),
+        subtype="html",
     )
-    msg = _message(BAC_FROM, "Notificación de transacción", message_id, sent_at)
-    msg.set_content(_html(rows), subtype="html")
     return msg.as_bytes()
 
 

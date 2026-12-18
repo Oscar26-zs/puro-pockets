@@ -18,7 +18,8 @@ from puro_pockets.domain.bank_notices.text import read_email
 
 # Remitente permitido por banco (RN-61.1) y dominio que debe firmar el DKIM (RN-61.2)
 ALLOWED_SENDERS = {
-    "notificaciones@baccredomatic.cr": Bank.BAC,
+    "notificaciones@baccredomatic.cr": Bank.BAC,  # SINPE
+    "notificacionbac@baccredomatic.cr": Bank.BAC,  # compras con tarjeta (visto el 2026-12-16)
     "bncontacto@bncr.fi.cr": Bank.BN,
 }
 SIGNING_DOMAINS = {Bank.BAC: "baccredomatic.cr", Bank.BN: "bncr.fi.cr"}

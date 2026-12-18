@@ -27,7 +27,11 @@ DKIM del banco). El Worker no decide nada ni registra datos del correo.
    `puro-pockets-avisos`.
 7. **Gmail** (en cada cuenta que recibe avisos): agrega la dirección como reenvío. Gmail manda un
    código de confirmación, que el Worker pasa a la bandeja de respaldo. Luego crea un filtro que
-   reenvíe solo los correos de `notificaciones@baccredomatic.cr` y `bncontacto@bncr.fi.cr`.
+   reenvíe solo los avisos:
+   - BAC: **De** `notificaciones@baccredomatic.cr OR notificacionbac@baccredomatic.cr` (SINPE y
+     compras).
+   - BN: **De** `bncontacto@bncr.fi.cr` y **Asunto** `Voucher Digital` (esa dirección también manda
+     promociones y alertas, que quedarían como "formato no reconocido").
 8. Enciende el servicio (`BANK_NOTICES_ENABLED=true`) y prueba con un aviso real: debe aparecer en
    `list_bank_notices`.
 

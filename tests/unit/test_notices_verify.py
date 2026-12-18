@@ -65,7 +65,7 @@ def test_correo_del_banco_firmado_por_el_banco_pasa():
 
 
 def test_remitente_falso_aunque_firme_su_propio_dominio():
-    raw = bac_purchase(SENT).replace(b"notificaciones@baccredomatic.cr", b"avisos@evil.example")
+    raw = bac_purchase(SENT).replace(b"notificacionbac@baccredomatic.cr", b"avisos@evil.example")
     assert verify_email(sign(raw, "evil.example"), NOW, DNS) is Rejection.SENDER
 
 
