@@ -105,7 +105,7 @@ def test_hmac_malo_o_viejo_401(client, store):
 
 def test_no_autentico_422_se_cuenta_y_no_guarda(client, store, caplog):
     caplog.set_level(logging.WARNING, logger="puro_pockets.notices")
-    fake = bac_purchase(SENT).replace(b"notificaciones@baccredomatic.cr", b"x@evil.example")
+    fake = bac_purchase(SENT).replace(b"notificacionbac@baccredomatic.cr", b"x@evil.example")
     assert post(client, sign(fake, "evil.example")).status_code == 422
     unsigned = bac_sinpe("credito", SENT)
     response = post(client, unsigned)

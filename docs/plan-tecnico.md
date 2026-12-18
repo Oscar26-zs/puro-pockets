@@ -545,7 +545,9 @@ Banco → Gmail del propietario ──(filtro por remitente)──► avisos@pur
       → Cloudflare Email Routing → Email Worker ──POST firmado──► servicio `notices` → Postgres
 ```
 
-  - **Gmail:** un filtro por remitente (`notificaciones@baccredomatic.cr`, `bncontacto@bncr.fi.cr`)
+  - **Gmail:** un filtro por remitente (BAC: `notificaciones@baccredomatic.cr` para SINPE y
+    `notificacionbac@baccredomatic.cr` para compras, visto el 2026-12-16; BN: `bncontacto@bncr.fi.cr`
+    con asunto `Voucher Digital`, porque esa dirección también manda promociones y alertas)
     con reenvío a esa dirección. El filtro se crea **en cada cuenta de Gmail** donde llega un banco
     (hoy BAC y BN llegan a cuentas distintas). El reenvío por filtro conserva el mensaje original: la
     firma DKIM del banco sigue siendo válida (comprobado el 2026-12-09 con un aviso de BAC; el de BN

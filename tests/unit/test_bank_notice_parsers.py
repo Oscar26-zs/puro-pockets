@@ -112,7 +112,7 @@ def test_sinpe_ambiguo_no_se_reconoce():
 
 
 def test_remitente_no_permitido_no_se_lee():
-    from tests.notice_samples import BAC_FROM
+    from tests.notice_samples import BAC_PURCHASE_FROM as BAC_FROM
 
     raw = bac_purchase(SENT).replace(
         BAC_FROM.encode(), b"BAC <notificaciones@baccredomatic.cr.evil.test>"
@@ -130,3 +130,40 @@ def test_el_html_nunca_se_sigue():
 def test_message_id_y_fecha_del_encabezado():
     email = email_from_raw(bac_purchase(SENT, message_id="abc"), SENT)
     assert email.message_id == "abc@example.test" and email.sent_at == SENT
+
+
+# --- Formato real de compra BAC (visto el 2026-12-16; datos sintéticos) ---
+
+
+def test_compra_bac_formato_real_tarjeta_en_dos_lineas():
+    raw = bac_purchase(
+        SENT,
+        card="MASTER:|************2620",
+        when="Dic 16, 2026, 21:52",
+        amount="CRC 8,450.00",
+        kind="COMPRA",
+    )
+    email = email_from_raw(raw, SENT)
+    assert email is not None and email.bank.value == "BAC"
+    notice = parse_notice(email.bank, email.text)
+    assert notice is not None
+    assert notice.last4 == "2620"
+    assert notice.amount == 8450
+    assert notice.merchant == "TIENDA EJEMPLO SA"
+    assert notice.occurred_at.hour == 21 and notice.occurred_at.minute == 52
+
+
+def test_compra_bac_tarjeta_sin_numero_en_la_linea_siguiente_no_se_lee():
+    raw = bac_purchase(SENT, card="MASTER:|sin número")
+    email = email_from_raw(raw, SENT)
+    assert email is not None
+    assert parse_notice(email.bank, email.text) is None
+
+
+def test_ambos_remitentes_de_bac_son_permitidos():
+    from tests.notice_samples import BAC_FROM, BAC_PURCHASE_FROM
+
+    sinpe = bac_sinpe("credito", SENT)
+    assert BAC_FROM.encode() in sinpe and email_from_raw(sinpe, SENT) is not None
+    compra = bac_purchase(SENT)
+    assert BAC_PURCHASE_FROM.encode() in compra and email_from_raw(compra, SENT) is not None
