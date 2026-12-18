@@ -96,12 +96,19 @@ def _jwt_headers(value=None):
         "/manifest.webmanifest",
         "/icon-192.png",
         "/apple-touch-icon.png",
+        "/sw.js",
+        "/api/push",
     ],
 )
 def test_sin_token_de_access_403_en_todo(public, path):
     response = public.get(path)
     assert response.status_code == 403
     assert response.json() == {"detail": "Acceso no autorizado."}
+
+
+@pytest.mark.parametrize("path", ["/api/push/subscribe", "/api/push/unsubscribe"])
+def test_push_sin_token_de_access_403(public, path):
+    assert public.post(path, json={"endpoint": "https://fcm.googleapis.com/x"}).status_code == 403
 
 
 def test_login_sin_token_403_aunque_la_contraseña_sea_correcta(public):

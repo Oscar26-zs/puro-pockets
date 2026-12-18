@@ -42,6 +42,20 @@ export const labels = {
     extra: "Ingreso extra",
     saldo_inicial: "Saldo inicial",
   } as Record<string, string>,
+  push: {
+    title: "Notificaciones",
+    on: "Activadas en este celular. Te avisaremos de los registros nuevos.",
+    off: "Recibe un aviso cuando se registre algo nuevo o una bolsa quede en negativo.",
+    enable: "Activar",
+    disable: "Desactivar",
+    working: "Un momento…",
+    denied: "Bloqueaste las notificaciones. Actívalas en los ajustes del celular para Pockets.",
+    installFirst:
+      "En iPhone o iPad, primero instala la app: Compartir → Agregar a pantalla de inicio, y ábrela desde el ícono.",
+    unsupported: "Este navegador no admite notificaciones.",
+    failed: "No se pudieron activar. Intenta de nuevo.",
+    full: "Ya hay 10 celulares suscritos. Desactiva uno antes.",
+  },
 } as const
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many)

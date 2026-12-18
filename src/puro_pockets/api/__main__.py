@@ -1,7 +1,8 @@
 """Punto de entrada: `python -m puro_pockets.api` arranca el dashboard (API + frontend).
 
-Antes de servir comprueba que el rol de `DASHBOARD_DATABASE_URL` es de solo lectura y no lee
-`oauth_*`; si no, sale con error. No hay respaldo al rol propietario (`DATABASE_URL`).
+Antes de servir comprueba que el rol de `DASHBOARD_DATABASE_URL` es de solo lectura (salvo
+`push_subscriptions`, para las notificaciones) y no lee `oauth_*`; si no, sale con error. No hay
+respaldo al rol propietario (`DATABASE_URL`).
 """
 
 from __future__ import annotations
@@ -14,13 +15,18 @@ import uvicorn
 from sqlalchemy import Engine, create_engine
 
 from puro_pockets.api.access import AccessVerifier
-from puro_pockets.api.app import build_app
+from puro_pockets.api.app import PushSettings, build_app
 from puro_pockets.api.config import DashboardSettings, load_dashboard_settings
-from puro_pockets.api.readonly import UnsafeDatabaseRole, ensure_read_only
+from puro_pockets.api.readonly import (
+    UnsafeDatabaseRole,
+    can_write_subscriptions,
+    ensure_read_only,
+)
 from puro_pockets.api.session import SessionManager
 from puro_pockets.config import ConfigError
 from puro_pockets.db.engine import check_database
 from puro_pockets.db.notices_store import SqlNoticesStore
+from puro_pockets.db.push_store import SqlSubscriptionStore
 from puro_pockets.domain.auth import LoginRateLimiter
 from puro_pockets.domain.money import RateRange
 from puro_pockets.services.bank_notices import BankNoticeService
@@ -63,6 +69,26 @@ def safe_pending(notices: BankNoticeService):
     return pending
 
 
+def push_settings(settings: DashboardSettings, engine: Engine) -> PushSettings | None:
+    """Notificaciones solo con la clave pública y el permiso sobre push_subscriptions."""
+    if settings.push_public_key is None:
+        logger.info("Notificaciones al celular: apagadas (falta PUSH_VAPID_PUBLIC_KEY)")
+        return None
+    try:
+        writable = can_write_subscriptions(engine)
+    except Exception as exc:  # noqa: BLE001 - sin la tabla o sin permiso: el resto sigue igual
+        logger.warning("Notificaciones no disponibles: %s", type(exc).__name__)
+        return None
+    if not writable:
+        logger.warning(
+            "Notificaciones no disponibles: el rol no puede escribir en push_subscriptions "
+            "(¿falta la migración 0010 o re-ejecutar scripts/create_dashboard_role.sql?)"
+        )
+        return None
+    logger.info("Notificaciones al celular: disponibles")
+    return PushSettings(SqlSubscriptionStore(engine), settings.push_public_key)
+
+
 def build_from_settings(settings: DashboardSettings, engine: Engine):
     today = local_today(settings.app_timezone)
     store = SqlNoticesStore(engine)
@@ -82,6 +108,7 @@ def build_from_settings(settings: DashboardSettings, engine: Engine):
         access=AccessVerifier(settings.access_team_domain, settings.access_audience)
         if settings.public_hostname and settings.access_team_domain and settings.access_audience
         else None,
+        push=push_settings(settings, engine),
     )
 
 

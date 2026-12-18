@@ -783,6 +783,83 @@ una base de desarrollo y un rol de solo lectura creado allí con el mismo script
 «Panel de desarrollo» y `?state=` simulan los estados de carga, vacío, error y mes cerrado; la
 compilación de producción no los incluye.
 
+## Notificaciones al celular (Web Push)
+
+Avisos en el celular cuando se registra algo **sin ti** (gastos e ingresos de los avisos
+bancarios), cuando un aviso necesita tu revisión, cuando una bolsa queda en negativo y cuando falta
+el cierre del mes. Lo que registras con Claude no avisa, salvo que lo actives. Funciona con la app
+instalada (sección 7 del Dashboard): Android con Chrome, y iPhone o iPad **instalados** con iOS 16.4
+o más reciente. Detalle: [specs/013-notificaciones/spec.md](specs/013-notificaciones/spec.md).
+
+> Antes de empezar en el homelab: [respaldo manual](#respaldo-manual-de-la-base). La migración
+> solo agrega tablas.
+
+### 1. Migración y roles (una vez, en el homelab)
+
+```bash
+docker compose up -d --build mcp
+docker compose exec mcp alembic upgrade head          # 0010_notifications
+
+# Permiso nuevo del dashboard (solo sobre push_subscriptions) y rol propio del notifier
+for f in create_dashboard_role.sql create_notifier_role.sql; do
+  docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+    < scripts/$f
+done
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\password puro_notifier"'
+```
+
+### 2. Claves VAPID (una vez)
+
+```bash
+docker compose run --rm --no-deps mcp python scripts/generate_vapid_keys.py
+```
+
+Imprime dos líneas: pégalas en el `.env` del homelab. La privada es secreta (no la compartas ni la
+subas). Si algún día la cambias, cada celular tiene que volver a activar las notificaciones.
+
+### 3. `.env` del homelab
+
+```bash
+NOTIFIER_DATABASE_URL=postgresql+psycopg://puro_notifier:<la contraseña del paso 1>@db:5432/<tu base>
+PUSH_VAPID_PUBLIC_KEY=<del paso 2>
+PUSH_VAPID_PRIVATE_KEY=<del paso 2>
+# Opcionales
+NOTIFY_SHOW_AMOUNTS=false        # true: montos y comercios en el texto (se ven con el celular bloqueado)
+NOTIFY_MANUAL_MOVEMENTS=false    # true: avisar también lo que registras con Claude
+```
+
+Agrega `notifier` a `COMPOSE_PROFILES` (por ejemplo `tunnel,dashboard,notices,notifier`).
+
+### 4. Levantar
+
+```bash
+docker compose up -d --build dashboard notifier
+docker compose logs dashboard | grep -i notificaciones   # "Notificaciones al celular: disponibles"
+docker compose logs notifier | tail                      # "Notifier: rol comprobado; ..."
+docker compose ps notifier                               # debe quedar "healthy"
+```
+
+### 5. Activarlas en el celular
+
+1. Abre la app **Pockets** instalada (en iPhone, **desde el ícono**, no desde Safari).
+2. Toca la **campana** de arriba → **Activar** → permite las notificaciones.
+3. En unos segundos llega «Notificaciones activadas»: la cadena completa funciona.
+
+Para dejar de recibirlas: campana → **Desactivar** (o quita el permiso en los ajustes del
+celular; el servidor borra la suscripción sola en el siguiente envío). Cada celular se activa por
+separado (máximo 10).
+
+**Si no llegan:** revisa `docker compose logs notifier` (dice «enviado», «omitido» o «fallido» por
+evento, sin datos); comprueba que el celular no esté en modo «No molestar» y que Pockets tenga
+permiso en los ajustes. En iPhone, la campana dice qué falta si la app no está instalada.
+
+### Privacidad
+
+- Google o Apple llevan el mensaje **cifrado**: no pueden leerlo, solo saben que llegó algo.
+- Por defecto el texto es discreto («Gasto registrado (BAC) · G-245»): sin montos ni comercios.
+- La base guarda solo la «dirección» de cada celular y una bandeja de eventos sin montos ni textos.
+- Los registros de los servicios no tienen montos, comercios ni direcciones.
+
 ## Avisos bancarios (Hito 12)
 
 Registro automático de compras de BAC y BN y de SINPE de BAC a partir de los correos de aviso

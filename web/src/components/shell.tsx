@@ -1,6 +1,9 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Bell,
+  BellOff,
+  BellRing,
   Check,
   ChevronDown,
   CreditCard,
@@ -17,6 +20,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { copy } from "@/lib/copy"
 import { formatMonth } from "@/lib/format"
 import { labels, shortMonth } from "@/lib/labels"
+import { currentState, disable, enable, loadConfig, type PushState } from "@/lib/push"
 import { shiftMonth } from "@/lib/theme"
 import type { Screen, ThemeMode } from "@/lib/types"
 import { capitalize, cn } from "@/lib/utils"
@@ -224,6 +228,104 @@ export function ThemeMenu({ theme, setTheme }: { theme: ThemeMode; setTheme: (v:
   )
 }
 
+type PushConfig = Awaited<ReturnType<typeof loadConfig>>
+
+/** Campana de notificaciones al celular. No aparece si el servidor no las tiene configuradas. */
+export function NotificationsMenu() {
+  const [open, setOpen] = useState(false)
+  const [config, setConfig] = useState<PushConfig | null>(null)
+  const [state, setState] = useState<PushState>("hidden")
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useDismiss(open, () => setOpen(false), panel, trigger)
+
+  useEffect(() => {
+    let active = true
+    loadConfig()
+      .then(async (loaded) => {
+        const next = await currentState(loaded)
+        if (active) {
+          setConfig(loaded)
+          setState(next)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
+
+  if (state === "hidden" || !config) return null
+
+  const toggle = async () => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      setState(state === "on" ? await disable() : await enable(config))
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      setMessage(status === 409 ? labels.push.full : labels.push.failed)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const Icon = state === "on" ? BellRing : state === "denied" ? BellOff : Bell
+  const text = {
+    on: labels.push.on,
+    off: labels.push.off,
+    denied: labels.push.denied,
+    "install-first": labels.push.installFirst,
+    unsupported: labels.push.unsupported,
+  }[state]
+  const actionable = state === "on" || state === "off"
+  return (
+    <div className="relative">
+      <button
+        ref={trigger}
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={`${labels.push.title}: ${state === "on" ? "activadas" : "desactivadas"}`}
+        onClick={() => setOpen((v) => !v)}
+        className={cn("grid size-11 place-items-center rounded-full hover:bg-muted", focusRing)}
+      >
+        <Icon className="size-5" aria-hidden="true" />
+      </button>
+      {open && (
+        <div
+          ref={panel}
+          className="absolute right-0 top-full z-50 mt-2 w-72 rounded-xl border bg-popover p-3 text-sm text-popover-foreground shadow-lg"
+        >
+          <p className="font-medium">{labels.push.title}</p>
+          <p className="mt-1 text-muted-foreground">{text}</p>
+          {message && (
+            <p role="alert" className="mt-2 text-destructive">
+              {message}
+            </p>
+          )}
+          {actionable && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={toggle}
+              className={cn(
+                "mt-3 min-h-11 w-full rounded-lg px-3 font-medium disabled:opacity-60",
+                state === "on" ? "border hover:bg-muted" : "bg-primary text-primary-foreground hover:bg-primary/90",
+                focusRing,
+              )}
+            >
+              {busy ? labels.push.working : state === "on" ? labels.push.disable : labels.push.enable}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function Header({
   month,
   setMonth,
@@ -247,12 +349,14 @@ export function Header({
             </span>
             <span className="text-lg font-semibold">{copy.brand}</span>
           </div>
-          <div className="md:hidden">
+          <div className="flex md:hidden">
+            <NotificationsMenu />
             <ThemeMenu theme={theme} setTheme={setTheme} />
           </div>
         </div>
         <MonthPicker month={month} setMonth={setMonth} maxMonth={maxMonth} />
         <div className="hidden md:flex md:flex-1 md:justify-end">
+          <NotificationsMenu />
           <ThemeMenu theme={theme} setTheme={setTheme} />
         </div>
       </div>

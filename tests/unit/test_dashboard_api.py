@@ -14,11 +14,13 @@ import pytest
 from argon2 import PasswordHasher
 from starlette.testclient import TestClient
 
-from puro_pockets.api.app import CONTENT_SECURITY_POLICY, build_app
+from puro_pockets.api.app import CONTENT_SECURITY_POLICY, PushSettings, build_app
 from puro_pockets.api.session import COOKIE_NAME, SessionManager
 from puro_pockets.config import Settings
+from puro_pockets.db.push_store import MemorySubscriptionStore
 from puro_pockets.domain.auth import EventLimiter, LoginRateLimiter
 from puro_pockets.domain.money import RateRange
+from puro_pockets.domain.notifications import MAX_SUBSCRIPTIONS, b64url_encode
 from puro_pockets.mcp.server import AuthComponents, build_server
 from puro_pockets.mcp.server import build_app as build_mcp_app
 from puro_pockets.services.budget import BudgetService
@@ -86,7 +88,9 @@ def ledger(store, clock):
     return service
 
 
-def _dashboard(store, ledger, clock, *, secure=True, static_dir=None, health=None, per_key=5):
+def _dashboard(
+    store, ledger, clock, *, secure=True, static_dir=None, health=None, per_key=5, push=None
+):
     app = build_app(
         DashboardService(ledger, store, clock),
         SessionManager(SECRET, 12 * 3600, clock=clock.time),
@@ -96,6 +100,7 @@ def _dashboard(store, ledger, clock, *, secure=True, static_dir=None, health=Non
         static_dir=static_dir,
         health=health,
         clock=clock.time,
+        push=push,
     )
     return TestClient(app, base_url=DASHBOARD, follow_redirects=False)
 
@@ -644,3 +649,122 @@ def test_el_mcp_no_sirve_rutas_del_dashboard(path):
         response = c.get(path)
     assert response.status_code == 404
     assert "Puro Pockets" not in response.text and "income" not in response.text
+
+
+# --- Notificaciones al celular (Web Push) ---
+
+PUSH_KEY = b64url_encode(b"\x04" + b"k" * 64)
+P256DH = b64url_encode(b"\x04" + b"p" * 64)
+AUTH = b64url_encode(b"a" * 16)
+
+
+def _push_body(n: int = 1, endpoint: str | None = None):
+    return {
+        "endpoint": endpoint or f"https://fcm.googleapis.com/fcm/send/celular-{n}",
+        "keys": {"p256dh": P256DH, "auth": AUTH},
+    }
+
+
+@pytest.fixture
+def push_store():
+    return MemorySubscriptionStore()
+
+
+@pytest.fixture
+def push_api(store, ledger, clock, push_store):
+    with _dashboard(store, ledger, clock, push=PushSettings(push_store, PUSH_KEY)) as client:
+        assert _login(client).status_code == 204
+        yield client
+
+
+def test_push_sin_configurar_no_se_ofrece(auth):
+    assert auth.get("/api/push").json() == {"available": False, "public_key": None}
+    response = auth.post("/api/push/subscribe", json=_push_body())
+    assert response.status_code == 503
+
+
+def test_push_configurado_entrega_la_clave_publica(push_api):
+    assert push_api.get("/api/push").json() == {"available": True, "public_key": PUSH_KEY}
+
+
+def test_activar_consultar_y_desactivar(push_api, push_store):
+    body = _push_body()
+    assert push_api.post("/api/push/status", json={"endpoint": body["endpoint"]}).json() == {
+        "subscribed": False
+    }
+    assert push_api.post("/api/push/subscribe", json=body).status_code == 204
+    assert push_store.count() == 1
+    assert push_api.post("/api/push/status", json={"endpoint": body["endpoint"]}).json() == {
+        "subscribed": True
+    }
+    assert push_api.post("/api/push/subscribe", json=body).status_code == 204  # idempotente
+    assert push_store.count() == 1
+    unsub = push_api.post("/api/push/unsubscribe", json={"endpoint": body["endpoint"]})
+    assert unsub.status_code == 204 and push_store.count() == 0
+    again = push_api.post("/api/push/unsubscribe", json={"endpoint": body["endpoint"]})
+    assert again.status_code == 204  # desactivar dos veces no falla
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://evil.example/push",
+        "http://fcm.googleapis.com/fcm/send/x",
+        "https://127.0.0.1/x",
+        "https://dashboard:8080/api/session/logout",
+    ],
+)
+def test_solo_servicios_de_push_conocidos(push_api, push_store, endpoint):
+    response = push_api.post("/api/push/subscribe", json=_push_body(endpoint=endpoint))
+    assert response.status_code == 400
+    assert push_store.count() == 0
+
+
+def test_claves_invalidas_400(push_api, push_store):
+    body = _push_body()
+    body["keys"]["auth"] = "corta"
+    assert push_api.post("/api/push/subscribe", json=body).status_code == 400
+    assert push_api.post("/api/push/subscribe", json={"endpoint": 1}).status_code == 400
+    assert push_store.count() == 0
+
+
+def test_maximo_de_celulares(push_api, push_store):
+    for n in range(MAX_SUBSCRIPTIONS):
+        assert push_api.post("/api/push/subscribe", json=_push_body(n)).status_code == 204
+    extra = push_api.post("/api/push/subscribe", json=_push_body(99))
+    assert extra.status_code == 409
+    # un celular ya suscrito puede renovarse aunque se haya llegado al máximo
+    assert push_api.post("/api/push/subscribe", json=_push_body(0)).status_code == 204
+    assert push_store.count() == MAX_SUBSCRIPTIONS
+
+
+def test_push_exige_sesion(store, ledger, clock, push_store):
+    with _dashboard(store, ledger, clock, push=PushSettings(push_store, PUSH_KEY)) as client:
+        for path in ("/api/push/subscribe", "/api/push/unsubscribe", "/api/push/status"):
+            assert client.post(path, json=_push_body()).status_code == 401
+        assert client.get("/api/push").status_code == 401
+    assert push_store.count() == 0
+
+
+def test_push_rechaza_otro_origen_y_otro_tipo(push_api, push_store):
+    other = push_api.post(
+        "/api/push/subscribe", json=_push_body(), headers={"Origin": "https://evil.example"}
+    )
+    assert other.status_code == 403
+    form = push_api.post("/api/push/subscribe", data={"endpoint": "x"})
+    assert form.status_code == 400
+    assert push_store.count() == 0
+
+
+def test_push_solo_con_post(push_api):
+    assert push_api.get("/api/push/subscribe").status_code == 405
+    assert push_api.delete("/api/push/unsubscribe").status_code == 405
+    assert push_api.put("/api/push/status", json={}).status_code == 405
+
+
+def test_push_no_registra_la_direccion(push_api, caplog):
+    body = _push_body(endpoint="https://fcm.googleapis.com/fcm/send/secreto-del-celular")
+    with caplog.at_level(logging.INFO):
+        assert push_api.post("/api/push/subscribe", json=body).status_code == 204
+    assert "secreto-del-celular" not in caplog.text and P256DH not in caplog.text
+    assert "Notificaciones activadas" in caplog.text

@@ -8,7 +8,7 @@ import { DevelopmentPanel, LoadingView, LoginScreen, StateNotice, type ViewState
 import { ApiError, api } from "@/lib/api"
 import { copy } from "@/lib/copy"
 import { labels } from "@/lib/labels"
-import { applyTheme, monthFromUrl, readTheme, saveTheme, writeMonthToUrl } from "@/lib/theme"
+import { applyTheme, monthFromUrl, readTheme, saveTheme, screenFromHash, writeMonthToUrl } from "@/lib/theme"
 import type {
   CategoriesResponse,
   FixedResponse,
@@ -36,7 +36,7 @@ function initialViewState(): ViewState {
 }
 
 export function PuroDashboard() {
-  const [screen, setScreen] = useState<Screen>("Resumen")
+  const [screen, setScreen] = useState<Screen>(screenFromHash)
   const [theme, setThemeState] = useState<ThemeMode>(readTheme)
   const [currentMonth, setCurrentMonth] = useState<string | null>(null)
   const [month, setMonthState] = useState<string | null>(monthFromUrl)
