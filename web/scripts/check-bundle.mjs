@@ -35,6 +35,38 @@ for (const file of files) {
   }
 }
 if (files.length === 0) problems.push("dist/ está vacío: corre vite build primero")
+
+// App instalable (PWA): el manifiesto, sus íconos y el de iPhone deben estar, y solo del mismo origen
+const exists = (name) => {
+  try {
+    return statSync(join(dist, name)).isFile()
+  } catch {
+    return false
+  }
+}
+const html = files.find((file) => file.endsWith("index.html"))
+if (!html || !readFileSync(html, "utf8").includes('rel="manifest"')) {
+  problems.push("index.html no enlaza el manifiesto")
+}
+if (!exists("apple-touch-icon.png")) problems.push("falta apple-touch-icon.png")
+if (!exists("manifest.webmanifest")) {
+  problems.push("falta manifest.webmanifest")
+} else {
+  const manifest = JSON.parse(readFileSync(join(dist, "manifest.webmanifest"), "utf8"))
+  const sizes = new Set()
+  for (const icon of manifest.icons ?? []) {
+    if (!icon.src.startsWith("/") || icon.src.startsWith("//")) {
+      problems.push(`manifest: ícono de otro origen ${icon.src}`)
+    } else if (!exists(icon.src.slice(1))) {
+      problems.push(`manifest: falta el ícono ${icon.src}`)
+    }
+    sizes.add(icon.sizes)
+  }
+  for (const size of ["192x192", "512x512"]) {
+    if (!sizes.has(size)) problems.push(`manifest: falta un ícono de ${size} (requisito para instalar)`)
+  }
+  if (manifest.display !== "standalone") problems.push("manifest: display debe ser standalone")
+}
 if (problems.length) {
   console.error(problems.join("\n"))
   process.exit(1)

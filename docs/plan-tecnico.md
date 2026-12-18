@@ -1,7 +1,7 @@
 # Plan técnico de Puro Pockets
 
-**Versión:** 0.15
-**Fecha:** 2026-12-09
+**Versión:** 0.16
+**Fecha:** 2026-12-18
 **Capa:** 2 en la gobernanza de `.specify/memory/constitution.md`. Decide la técnica; si contradice a
 la constitución, gana la constitución y se corrige este documento.
 
@@ -509,6 +509,16 @@ reglas).
 - **Privacidad:** sin CDN, fuentes externas (pila del sistema) ni analíticas; datos solo en
   memoria; en la URL solo `?month=`; en `localStorage` solo el tema (`pp-theme`). La compilación no
   incluye los datos de ejemplo (`web/scripts/check-bundle.mjs`).
+- **App instalable (PWA) [DECIDIDO por el propietario, 2026-12-18]:** para abrir el dashboard
+  desde el celular (Android e iOS) sin el navegador, sin Capacitor ni app de tienda. Solo
+  frontend: `web/public/manifest.webmanifest` (`display: standalone`, íconos de 192 y 512 px y uno
+  `maskable`), `apple-touch-icon.png` y las etiquetas de iOS en `web/index.html`; el enlace al
+  manifiesto lleva `crossorigin="use-credentials"` porque detrás de Access solo llega con su
+  cookie. `theme-color` sigue al tema elegido. **Sin service worker** (desde Chrome 108 en
+  Android ya no hace falta para instalar desde el menú): nada queda en caché y se respeta
+  `no-store`. La API no cambia (mismo origen, mismas cabeceras, sin
+  CORS; el manifiesto y los íconos también quedan detrás de Access). `check-bundle.mjs` falla si
+  faltan el manifiesto o sus íconos; `web/scripts/generate-icons.mjs` los regenera a mano.
 - **Acceso [DECIDIDO por el propietario, 2026-11-12]:** dos caminos.
   - **Local:** puerto en `${DASHBOARD_BIND_IP:-127.0.0.1}:${DASHBOARD_PORT:-8080}`, por túnel SSH.
   - **Público:** el túnel de Cloudflare enruta `dash.puropockets.space` a `http://dashboard:8080` por
@@ -1151,3 +1161,4 @@ inglés las tablas de los Hitos 4 a 6 (`pockets`, `categories`, `budget_month_al
 | 0.13 | 2026-11-12 | Hito 10: el propietario decide publicar el dashboard por el túnel de Cloudflare (`dash.puropockets.space`) detrás de Cloudflare Access; el dashboard verifica el JWT de Access (falla cerrada), rechaza peticiones de Cloudflare sin modo público y usa `CF-Connecting-IP` para el límite de intentos. `pyjwt[crypto]` pasa a dependencia directa. |
 | 0.14 | 2026-12-09 | Enmienda 2.0.0 de la constitución (registro automático desde avisos de BAC y BN): sección "Avisos bancarios (Hito 12)" [PROPUESTO] (recorrido Gmail → Email Routing → Worker → servicio `notices`, verificación DKIM sobre el correo crudo con dominio alineado, lectura por plantilla de cada banco, registro con los mismos casos de uso, tipo de cambio del BCCR, interruptor, registros, pruebas sintéticas y límites); filas del stack; cinco tools nuevas en el catálogo y `pending_notices` en `get_summary`; reglas 12.2.2 y 12.2.5 ampliadas; esquema de `bank_sources`, `bank_merchant_rules`, `bank_salary_rule` y `bank_notices` (migración `0009_bank_notices`); alerta en 13.2; privacidad (15) y arquitectura (16); validaciones y tabla concepto → tabla. Sin código todavía. |
 | 0.15 | 2026-12-09 | Hito 12 implementado en la rama `hito-12-avisos-bancarios`: nota de implementación en "Avisos bancarios" (paquete `notices/`, variables, rol `pp_notices`, códigos HTTP del endpoint, firmas con `l=` descartadas, `BACKUP_TO` del Worker, GRANT de `bank_notices` al dashboard). El cliente del BCCR queda pendiente. |
+| 0.16 | 2026-12-18 | Dashboard instalable en el celular como PWA (decisión del propietario): manifiesto, íconos y etiquetas de iOS, sin service worker ni cambios en la API (sección "Dashboard"). Se descartó Capacitor: empaquetar la web en un APK exige otro origen, CORS y otra autenticación frente a Access. |

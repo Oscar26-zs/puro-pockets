@@ -6,6 +6,16 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="robots" content="noindex, nofollow" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- App instalable (PWA). use-credentials: detrás de Cloudflare Access, el manifiesto solo llega
+         con la cookie de Access, y sin este atributo el navegador lo pide sin cookies (MDN). -->
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <!-- iPhone y iPad: ícono, nombre bajo el ícono y pantalla completa al abrir desde el inicio -->
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Pockets" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Puro Pockets</title>
   </head>
   <body class="antialiased">
